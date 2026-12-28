@@ -1,0 +1,430 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - publicProfiles/{uid}: non-PII discovery card (uid, displayName, handle, photoURL, headline, bio, atprotoHandle, publicBranchId, updatedAt). Does NOT hold authorization-bearing atprotoDid.
+// - verifiedAtprotoLinks/{uid}: server-owned (Admin SDK only) cryptographically verified ATProto DID binding (uid, did, handle, verifiedAt) used for circle matching.
+// - branches/{ownerId__branchId}: owner-only raw career profile branch (docId, ownerId, branchId, name, description, isMain, parentBranchId, headCommitId, locale, templateId, designTokens, data, visibility, createdAt, updatedAt).
+// - commits/{commitId}: owner-only immutable commit snapshot (commitId, ownerId, branchId, parentCommitId, message, locale, templateId, designTokens, data, createdAt).
+// - circles/{circleId}: owner-only sharing circle (circleId, ownerId, name, source, memberUids, memberEmails, memberAtprotoDids, updatedAt).
+// - shareLinks/{shareId}: owner-managed share link metadata (shareId, ownerId, branchId, templateId, label, audienceTier, allowedCircleIds, blindReview, maskOrganizations, revoked, expiresAt, expiresAtTs, createdAt).
+// - shareGrants/{shareId__viewerUid}: server-owned (Admin SDK only) viewer access grant with expiresAtTs timestamp written by Cloud Run after verifying Google Sign-In and share-link eligibility.
+// - shareComments/{commentId}: live section-anchored review comment (commentId, shareId, ownerId, authorUid, authorName, authorPhotoURL, sectionKey, itemId, body, resolved, createdAt).
+// - customTemplates/{templateId}: server-sanitized user-authored Typst/LaTeX template (writes strictly via Cloud Run POST /api/templates Admin SDK; owner delete allowed).
+// - follows/{followerUid__targetUid}: directed follow edge (followerUid, targetUid, createdAt).
+//
+// Access Matrix:
+// - publicProfiles: get/list authenticated (PII-free directory); create/update/delete owner (uid == auth.uid; client cannot set atprotoDid)
+// - verifiedAtprotoLinks: get owner only; list/create/update/delete denied (server-only)
+// - branches: get/list/create/update owner only; delete owner only when isMain == false
+// - commits: get/list/create/delete owner only; update denied (immutable)
+// - circles: get/list/create/update/delete owner only
+// - shareLinks: get/list/create/update/delete owner only (create verifies branch exists)
+// - shareGrants: get viewer or owner; list/create/update/delete denied (server-only)
+// - shareComments: get/list owner, shareLink owner, or viewer with unexpired shareGrant on unrevoked shareLink; create owner or unexpired grant holder; update owner (resolved only) or active grant-holding author (body only); delete author or owner
+// - customTemplates: get/list authenticated when isPublic == true or owner; create/update denied (server-only sanitized write via POST /api/templates); delete owner only
+// - follows: get/list participant (followerUid or targetUid == auth.uid); create/delete follower only; update denied
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isSafeSlug(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen && val.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalUrl(data, key) {
+      return !(key in data)
+        || (data[key] is string && data[key].size() == 0)
+        || (data[key] is string && data[key].size() <= 2048 && (data[key].matches('^https://.*') || data[key].matches('^http://.*')));
+    }
+
+    function isValidIsoString(val) {
+      return val is string
+        && val.size() >= 19
+        && val.size() <= 64
+        && val.matches('^\\d{4}-\\d{2}-\\d{2}T[0-9:.+Z-]+$');
+    }
+
+    function isValidUniqueList(val, maxItems) {
+      return val is list && val.size() <= maxItems && val.toSet().size() == val.size();
+    }
+
+    function isValidDesignTokens(t) {
+      return t is map
+        && t.keys().hasOnly([
+          'fontFamily', 'headingFont', 'accentColor', 'textColor',
+          'pageSize', 'marginPreset', 'fontSizePt', 'lineHeight',
+          'sectionSpacingPt', 'sectionOrder', 'showIcons'
+        ])
+        && t.keys().hasAll([
+          'fontFamily', 'headingFont', 'accentColor', 'textColor',
+          'pageSize', 'marginPreset', 'fontSizePt', 'lineHeight',
+          'sectionSpacingPt', 'sectionOrder', 'showIcons'
+        ])
+        && t.fontFamily in ['inter', 'georgia', 'source-serif', 'jetbrains', 'noto-cjk']
+        && t.headingFont in ['inter', 'newsreader', 'georgia', 'jetbrains', 'noto-cjk']
+        && t.accentColor is string && t.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && t.textColor is string && t.textColor.matches('^#[0-9a-fA-F]{6}$')
+        && t.pageSize in ['letter', 'a4']
+        && t.marginPreset in ['compact', 'balanced', 'airy']
+        && t.fontSizePt is number && t.fontSizePt >= 7 && t.fontSizePt <= 16
+        && t.lineHeight is number && t.lineHeight >= 1.0 && t.lineHeight <= 2.2
+        && t.sectionSpacingPt is number && t.sectionSpacingPt >= 2 && t.sectionSpacingPt <= 32
+        && t.sectionOrder is list && t.sectionOrder.size() <= 25
+        && t.showIcons is bool;
+    }
+
+    function isValidVisibilityPolicy(v) {
+      return v is map
+        && v.keys().hasOnly(['defaultLevel', 'sections', 'items', 'sensitiveFields'])
+        && v.keys().hasAll(['defaultLevel', 'sections', 'items', 'sensitiveFields'])
+        && v.defaultLevel in ['public', 'followers', 'mutuals', 'circles', 'private']
+        && v.sections is map && v.sections.size() <= 25
+        && v.items is map && v.items.size() <= 300
+        && v.sensitiveFields is map && v.sensitiveFields.size() <= 20;
+    }
+
+    function isValidCareerData(d) {
+      return d is map
+        && d.keys().hasOnly([
+          'basics', 'work', 'education', 'skills', 'projects', 'publications',
+          'grants', 'teaching', 'talks', 'patents', 'service', 'advising',
+          'awards', 'certificates', 'volunteer', 'languages', 'interests', 'references'
+        ])
+        && d.keys().hasAll(['basics', 'work', 'education', 'skills', 'projects', 'publications'])
+        && d.basics is map && d.basics.size() <= 15
+        && d.work is list && d.work.size() <= 80
+        && d.education is list && d.education.size() <= 40
+        && d.skills is list && d.skills.size() <= 60
+        && d.projects is list && d.projects.size() <= 80
+        && d.publications is list && d.publications.size() <= 200
+        && (!('grants' in d) || (d.grants is list && d.grants.size() <= 100))
+        && (!('teaching' in d) || (d.teaching is list && d.teaching.size() <= 100))
+        && (!('talks' in d) || (d.talks is list && d.talks.size() <= 150))
+        && (!('patents' in d) || (d.patents is list && d.patents.size() <= 100))
+        && (!('service' in d) || (d['service'] is list && d['service'].size() <= 100))
+        && (!('advising' in d) || (d.advising is list && d.advising.size() <= 150))
+        && (!('awards' in d) || (d.awards is list && d.awards.size() <= 100))
+        && (!('certificates' in d) || (d.certificates is list && d.certificates.size() <= 100))
+        && (!('volunteer' in d) || (d.volunteer is list && d.volunteer.size() <= 80))
+        && (!('languages' in d) || (d.languages is list && d.languages.size() <= 40))
+        && (!('interests' in d) || (d.interests is list && d.interests.size() <= 60))
+        && (!('references' in d) || (d.references is list && d.references.size() <= 40));
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'handle', 'photoURL', 'headline', 'bio',
+          'atprotoHandle', 'publicBranchId', 'updatedAt'
+        ])
+        && isSafeSlug(data.uid, 128)
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120
+        && (!('handle' in data) || (data.handle is string && data.handle.size() <= 64 && (data.handle.size() == 0 || data.handle.matches('^[a-zA-Z0-9._-]+$'))))
+        && isOptionalUrl(data, 'photoURL')
+        && isOptionalString(data, 'headline', 200)
+        && isOptionalString(data, 'bio', 1000)
+        && isOptionalString(data, 'atprotoHandle', 256)
+        && (!('publicBranchId' in data) || isSafeSlug(data.publicBranchId, 128))
+        && isValidIsoString(data.updatedAt);
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll([
+          'ownerId', 'branchId', 'name', 'isMain', 'headCommitId',
+          'locale', 'templateId', 'designTokens', 'data', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'docId', 'ownerId', 'branchId', 'name', 'description', 'isMain',
+          'parentBranchId', 'headCommitId', 'locale', 'templateId',
+          'designTokens', 'data', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'docId', 260)
+        && isSafeSlug(data.ownerId, 128)
+        && isSafeSlug(data.branchId, 128)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && isOptionalString(data, 'description', 500)
+        && data.isMain is bool
+        && (!('parentBranchId' in data) || isSafeSlug(data.parentBranchId, 128))
+        && isSafeSlug(data.headCommitId, 128)
+        && data.locale in ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko']
+        && isSafeSlug(data.templateId, 128)
+        && isValidDesignTokens(data.designTokens)
+        && isValidCareerData(data.data)
+        && isValidVisibilityPolicy(data.visibility)
+        && isValidIsoString(data.createdAt)
+        && isValidIsoString(data.updatedAt);
+    }
+
+    function isValidCommit(data) {
+      return data.keys().hasAll([
+          'commitId', 'ownerId', 'branchId', 'message', 'locale',
+          'templateId', 'designTokens', 'data', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'commitId', 'ownerId', 'branchId', 'parentCommitId', 'message',
+          'locale', 'templateId', 'designTokens', 'data', 'createdAt'
+        ])
+        && isSafeSlug(data.commitId, 128)
+        && isSafeSlug(data.ownerId, 128)
+        && isSafeSlug(data.branchId, 128)
+        && (!('parentCommitId' in data) || isSafeSlug(data.parentCommitId, 128))
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 300
+        && data.locale in ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko']
+        && isSafeSlug(data.templateId, 128)
+        && isValidDesignTokens(data.designTokens)
+        && isValidCareerData(data.data)
+        && isValidIsoString(data.createdAt);
+    }
+
+    function isValidCircle(data) {
+      return data.keys().hasAll(['circleId', 'ownerId', 'name', 'source', 'memberUids', 'memberEmails', 'memberAtprotoDids', 'updatedAt'])
+        && data.keys().hasOnly(['circleId', 'ownerId', 'name', 'source', 'memberUids', 'memberEmails', 'memberAtprotoDids', 'updatedAt'])
+        && isSafeSlug(data.circleId, 128)
+        && isSafeSlug(data.ownerId, 128)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.source in ['manual', 'bluesky-mutuals', 'bluesky-follows']
+        && isValidUniqueList(data.memberUids, 200)
+        && isValidUniqueList(data.memberEmails, 200)
+        && isValidUniqueList(data.memberAtprotoDids, 200)
+        && isValidIsoString(data.updatedAt);
+    }
+
+    function isValidShareLink(data) {
+      return data.keys().hasAll([
+          'shareId', 'ownerId', 'branchId', 'templateId', 'label',
+          'audienceTier', 'allowedCircleIds', 'blindReview',
+          'maskOrganizations', 'revoked', 'expiresAt', 'expiresAtTs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'shareId', 'ownerId', 'branchId', 'templateId', 'label',
+          'audienceTier', 'allowedCircleIds', 'blindReview',
+          'maskOrganizations', 'revoked', 'expiresAt', 'expiresAtTs', 'createdAt'
+        ])
+        && data.shareId is string && data.shareId.size() >= 8 && data.shareId.size() <= 128
+        && data.shareId.matches('^[a-zA-Z0-9._-]+$')
+        && isSafeSlug(data.ownerId, 128)
+        && isSafeSlug(data.branchId, 128)
+        && isSafeSlug(data.templateId, 128)
+        && data.label is string && data.label.size() > 0 && data.label.size() <= 120
+        && data.audienceTier in ['public', 'followers', 'mutuals', 'circles', 'private']
+        && isValidUniqueList(data.allowedCircleIds, 50)
+        && data.blindReview is bool
+        && data.maskOrganizations is bool
+        && data.revoked is bool
+        && isValidIsoString(data.expiresAt)
+        && data.expiresAtTs is timestamp
+        && isValidIsoString(data.createdAt);
+    }
+
+    function isShareLinkOwner(shareId) {
+      return isSafeSlug(shareId, 128)
+        && exists(/databases/$(database)/documents/shareLinks/$(shareId))
+        && get(/databases/$(database)/documents/shareLinks/$(shareId)).data.ownerId == request.auth.uid;
+    }
+
+    function hasValidShareGrant(shareId) {
+      return isSafeSlug(shareId, 128)
+        && exists(/databases/$(database)/documents/shareGrants/$(shareId + '__' + request.auth.uid))
+        && exists(/databases/$(database)/documents/shareLinks/$(shareId))
+        && get(/databases/$(database)/documents/shareLinks/$(shareId)).data.revoked == false
+        && request.time < get(/databases/$(database)/documents/shareLinks/$(shareId)).data.expiresAtTs
+        && request.time < get(/databases/$(database)/documents/shareGrants/$(shareId + '__' + request.auth.uid)).data.expiresAtTs;
+    }
+
+    function isValidReviewComment(data) {
+      return data.keys().hasAll([
+          'commentId', 'shareId', 'ownerId', 'authorUid',
+          'authorName', 'sectionKey', 'body', 'resolved', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'commentId', 'shareId', 'ownerId', 'authorUid',
+          'authorName', 'authorPhotoURL', 'sectionKey', 'itemId',
+          'body', 'resolved', 'createdAt'
+        ])
+        && isSafeSlug(data.commentId, 128)
+        && data.shareId is string && data.shareId.size() >= 8 && data.shareId.size() <= 128
+        && data.shareId.matches('^[a-zA-Z0-9._-]+$')
+        && isSafeSlug(data.ownerId, 128)
+        && isSafeSlug(data.authorUid, 128)
+        && data.authorName is string && data.authorName.size() > 0 && data.authorName.size() <= 120
+        && isOptionalUrl(data, 'authorPhotoURL')
+        && data.sectionKey in [
+          'basics', 'work', 'education', 'skills', 'projects', 'publications',
+          'grants', 'teaching', 'talks', 'patents', 'service', 'advising',
+          'awards', 'certificates', 'volunteer', 'languages', 'interests', 'references'
+        ]
+        && isOptionalString(data, 'itemId', 128)
+        && data.body is string && data.body.size() > 0 && data.body.size() <= 2000
+        && data.resolved is bool
+        && isValidIsoString(data.createdAt);
+    }
+
+    function isValidFollowEdge(data) {
+      return data.keys().hasAll(['followerUid', 'targetUid', 'createdAt'])
+        && data.keys().hasOnly(['followerUid', 'targetUid', 'createdAt'])
+        && isSafeSlug(data.followerUid, 128)
+        && isSafeSlug(data.targetUid, 128)
+        && data.followerUid != data.targetUid
+        && isValidIsoString(data.createdAt);
+    }
+
+    // Public non-PII profile directory (no client-writable atprotoDid)
+    match /publicProfiles/{uid} {
+      allow get, list: if isAuthenticated();
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && isValidPublicProfile(request.resource.data);
+      allow update: if isOwner(uid)
+        && areImmutableFieldsUnchanged(['uid'])
+        && isValidPublicProfile(request.resource.data);
+      allow delete: if isOwner(uid);
+    }
+
+    // Server-owned verified ATProto DID links (Admin SDK only)
+    match /verifiedAtprotoLinks/{uid} {
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Owner-only raw resume branches (never directly readable by non-owners)
+    match /branches/{docId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && docId == request.auth.uid + '__' + request.resource.data.branchId
+        && (!('docId' in request.resource.data) || request.resource.data.docId == docId)
+        && (request.resource.data.isMain == (request.resource.data.branchId == 'main'))
+        && isValidBranch(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['docId', 'ownerId', 'branchId', 'isMain', 'createdAt'])
+        && isValidBranch(request.resource.data);
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.isMain == false;
+    }
+
+    // Owner-only immutable branch commit snapshots
+    match /commits/{commitId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.commitId == commitId
+        && isValidCommit(request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Owner-only custom sharing circles
+    match /circles/{circleId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.circleId == circleId
+        && isValidCircle(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['circleId', 'ownerId'])
+        && isValidCircle(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Owner-only share link management (non-owners resolve strictly through Cloud Run API)
+    match /shareLinks/{shareId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.shareId == shareId
+        && request.resource.data.revoked == false
+        && exists(/databases/$(database)/documents/branches/$(request.auth.uid + '__' + request.resource.data.branchId))
+        && isValidShareLink(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['shareId', 'ownerId', 'branchId', 'createdAt'])
+        && isValidShareLink(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Server-owned viewer authorization grants written exclusively by Cloud Run Admin SDK
+    match /shareGrants/{grantId} {
+      allow get: if isAuthenticated()
+        && (resource.data.viewerUid == request.auth.uid || resource.data.ownerId == request.auth.uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // Live section-anchored review comments gated by share owner or unexpired server-issued ShareViewerGrant
+    match /shareComments/{commentId} {
+      allow get, list: if isAuthenticated()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || isShareLinkOwner(resource.data.shareId)
+          || hasValidShareGrant(resource.data.shareId)
+        );
+      allow create: if isAuthenticated()
+        && request.resource.data.commentId == commentId
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.resolved == false
+        && isValidReviewComment(request.resource.data)
+        && (
+          (
+            isShareLinkOwner(request.resource.data.shareId)
+            && request.resource.data.ownerId == request.auth.uid
+          )
+          || (
+            hasValidShareGrant(request.resource.data.shareId)
+            && get(/databases/$(database)/documents/shareGrants/$(request.resource.data.shareId + '__' + request.auth.uid)).data.ownerId == request.resource.data.ownerId
+          )
+        );
+      allow update: if isAuthenticated()
+        && isValidReviewComment(request.resource.data)
+        && areImmutableFieldsUnchanged(['commentId', 'shareId', 'ownerId', 'authorUid', 'authorName', 'authorPhotoURL', 'sectionKey', 'itemId', 'createdAt'])
+        && (
+          (resource.data.ownerId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved']))
+          || (
+            resource.data.authorUid == request.auth.uid
+            && (resource.data.ownerId == request.auth.uid || hasValidShareGrant(resource.data.shareId))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body'])
+          )
+        );
+      allow delete: if isAuthenticated()
+        && (resource.data.authorUid == request.auth.uid || resource.data.ownerId == request.auth.uid);
+    }
+
+    // Server-sanitized custom templates (writes strictly through Cloud Run POST /api/templates Admin SDK)
+    match /customTemplates/{templateId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow create, update: if false;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Directed follow edges (scoped strictly to participating users)
+    match /follows/{edgeId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.followerUid == request.auth.uid || resource.data.targetUid == request.auth.uid);
+      allow create: if isAuthenticated()
+        && request.resource.data.followerUid == request.auth.uid
+        && edgeId == request.auth.uid + '__' + request.resource.data.targetUid
+        && isValidFollowEdge(request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.followerUid == request.auth.uid;
+    }
+  }
+}

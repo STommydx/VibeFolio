@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getApps, initializeApp, type App as FirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
 
 import {
   DEFAULT_VISIBILITY_POLICY,
@@ -89,13 +89,32 @@ export interface ShareViewerGrantRecord {
   expiresAt: string;
 }
 
+export interface StoredCustomTemplateRecord {
+  templateId: string;
+  ownerId: string;
+  authorName: string;
+  name: string;
+  description: string;
+  engine: 'typst' | 'latex';
+  archetype: string;
+  sourceCode: string;
+  defaultTokens?: Record<string, unknown>;
+  isPublic: boolean;
+  forkedFrom?: string;
+  sanitizedAt: string;
+  updatedAt: string;
+}
+
 export interface ServerStore {
   getShareLink(shareId: string): Promise<ShareLink | null>;
   getBranch(ownerId: string, branchId: string): Promise<ResumeBranch | null>;
   getPublicProfile(uid: string): Promise<PublicProfileCard | null>;
+  getVerifiedAtprotoDid?(uid: string): Promise<string | null>;
   hasFollowEdge(followerUid: string, targetUid: string): Promise<boolean>;
   getCirclesForOwner(ownerId: string): Promise<SharingCircle[]>;
   upsertShareGrant(grant: ShareViewerGrantRecord): Promise<void>;
+  getCustomTemplate?(templateId: string): Promise<StoredCustomTemplateRecord | null>;
+  saveCustomTemplate?(record: StoredCustomTemplateRecord): Promise<void>;
 }
 
 export interface ServerDeps {
@@ -153,6 +172,13 @@ function createFirestoreServerStore(): ServerStore {
       return snap.data() as PublicProfileCard;
     },
 
+    async getVerifiedAtprotoDid(uid: string): Promise<string | null> {
+      const snap = await getDb().collection('verifiedAtprotoLinks').doc(uid).get();
+      if (!snap.exists) return null;
+      const data = snap.data() as { did?: unknown } | undefined;
+      return typeof data?.did === 'string' && data.did.startsWith('did:') ? data.did : null;
+    },
+
     async hasFollowEdge(followerUid: string, targetUid: string): Promise<boolean> {
       const edgeId = `${followerUid}__${targetUid}`;
       const snap = await getDb().collection('follows').doc(edgeId).get();
@@ -169,7 +195,25 @@ function createFirestoreServerStore(): ServerStore {
 
     async upsertShareGrant(grant: ShareViewerGrantRecord): Promise<void> {
       const grantId = `${grant.shareId}__${grant.viewerUid}`;
-      await getDb().collection('shareGrants').doc(grantId).set(grant, { merge: true });
+      const expiresDate = new Date(grant.expiresAt);
+      const expiresAtTs = Number.isFinite(expiresDate.getTime())
+        ? Timestamp.fromDate(expiresDate)
+        : Timestamp.now();
+      await getDb()
+        .collection('shareGrants')
+        .doc(grantId)
+        .set({ ...grant, expiresAtTs }, { merge: true });
+    },
+
+    async getCustomTemplate(templateId: string): Promise<StoredCustomTemplateRecord | null> {
+      const snap = await getDb().collection('customTemplates').doc(templateId).get();
+      if (!snap.exists) return null;
+      return snap.data() as StoredCustomTemplateRecord;
+    },
+
+    async saveCustomTemplate(record: StoredCustomTemplateRecord): Promise<void> {
+      const clean = JSON.parse(JSON.stringify(record));
+      await getDb().collection('customTemplates').doc(record.templateId).set(clean);
     },
   };
 }
@@ -196,7 +240,12 @@ function getParam(value: string | string[] | undefined): string {
 }
 
 function isSafeDocSegment(value: string): boolean {
-  return Boolean(value && value.length <= 128 && !value.includes('/') && !value.includes('..'));
+  return Boolean(
+    value &&
+      value.length <= 128 &&
+      /^[a-zA-Z0-9._-]+$/.test(value) &&
+      !value.includes('..')
+  );
 }
 
 function deriveRequestOrigin(req: Request): string {
@@ -240,12 +289,13 @@ async function computeViewerRelationship(
     };
   }
 
-  const [viewerFollowsOwner, ownerFollowsViewer, ownerCircles, viewerPublicProfile] =
+  // Only trust server-verified ATProto DID links (never client-writable publicProfiles.atprotoDid)
+  const [viewerFollowsOwner, ownerFollowsViewer, ownerCircles, verifiedViewerDid] =
     await Promise.all([
       store.hasFollowEdge(viewer.uid, ownerId),
       store.hasFollowEdge(ownerId, viewer.uid),
       store.getCirclesForOwner(ownerId),
-      store.getPublicProfile(viewer.uid),
+      store.getVerifiedAtprotoDid ? store.getVerifiedAtprotoDid(viewer.uid) : Promise.resolve(null),
     ]);
 
   let level: AudienceLevel = 'public';
@@ -256,19 +306,21 @@ async function computeViewerRelationship(
   }
 
   const viewerEmailLower = viewer.email?.trim().toLowerCase();
-  const viewerDid = viewerPublicProfile?.atprotoDid?.trim();
+  const viewerDid = typeof verifiedViewerDid === 'string' ? verifiedViewerDid.trim() : undefined;
 
   const circleIds: string[] = [];
   for (const circle of ownerCircles) {
-    const inByUid = Array.isArray(circle.memberUids) && circle.memberUids.includes(viewer.uid);
+    const inByUid =
+      Array.isArray(circle.memberUids) &&
+      circle.memberUids.some((u) => typeof u === 'string' && u === viewer.uid);
     const inByEmail =
       Boolean(viewerEmailLower) &&
       Array.isArray(circle.memberEmails) &&
-      circle.memberEmails.some((e) => e.trim().toLowerCase() === viewerEmailLower);
+      circle.memberEmails.some((e) => typeof e === 'string' && e.trim().toLowerCase() === viewerEmailLower);
     const inByDid =
       Boolean(viewerDid) &&
       Array.isArray(circle.memberAtprotoDids) &&
-      circle.memberAtprotoDids.includes(viewerDid!);
+      circle.memberAtprotoDids.some((d) => typeof d === 'string' && d === viewerDid);
 
     if (inByUid || inByEmail || inByDid) {
       circleIds.push(circle.circleId);
@@ -613,6 +665,99 @@ export function createApp(deps?: ServerDeps) {
       safe: result.safe,
       findings: result.findings,
     });
+  });
+
+  // --- Server-Sanitized Custom Template Persistence (prevents client bypass of TeX sanitizer) ---
+  app.post('/api/templates', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const viewer = req.viewer!;
+    const body = req.body as Record<string, unknown> | undefined;
+
+    const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const description = typeof body?.description === 'string' ? body.description.trim().slice(0, 500) : '';
+    const engine = body?.engine;
+    const archetype = typeof body?.archetype === 'string' ? body.archetype : 'classic-single';
+    const sourceCode = typeof body?.sourceCode === 'string' ? body.sourceCode : '';
+    const isPublic = Boolean(body?.isPublic);
+    const requestedForkedFrom =
+      typeof body?.forkedFrom === 'string' && body.forkedFrom.trim()
+        ? body.forkedFrom.trim().slice(0, 128)
+        : undefined;
+
+    const VALID_ARCHETYPES = new Set([
+      'classic-single',
+      'modern-sidebar',
+      'academic-cv',
+      'swiss-grid',
+      'executive-serif',
+      'tech-ats',
+      'compact-dense',
+      'split-header',
+      'timeline-narrative',
+      'cjk-bilingual',
+    ]);
+
+    if (!isSafeDocSegment(templateId) || !name || name.length > 120) {
+      res.status(400).json({ error: 'Invalid templateId or name.', code: 'INVALID_TEMPLATE' });
+      return;
+    }
+    if (engine !== 'latex' && engine !== 'typst') {
+      res.status(400).json({ error: 'Invalid engine.', code: 'INVALID_ENGINE' });
+      return;
+    }
+    if (!VALID_ARCHETYPES.has(archetype)) {
+      res.status(400).json({ error: 'Invalid archetype.', code: 'INVALID_ARCHETYPE' });
+      return;
+    }
+
+    const sanitizer = sanitizeTemplateSource(engine, sourceCode);
+    if (!sanitizer.safe) {
+      res.status(400).json({
+        error: 'Template failed security sanitization.',
+        code: 'UNSAFE_TEMPLATE',
+        findings: sanitizer.findings,
+      });
+      return;
+    }
+
+    if (!store.saveCustomTemplate) {
+      res.status(501).json({ error: 'Template storage unavailable.', code: 'NOT_IMPLEMENTED' });
+      return;
+    }
+
+    const existing = store.getCustomTemplate ? await store.getCustomTemplate(templateId) : null;
+    if (existing && existing.ownerId !== viewer.uid) {
+      res.status(403).json({
+        error: 'You do not have permission to modify this template.',
+        code: 'FORBIDDEN_TEMPLATE',
+      });
+      return;
+    }
+
+    const timestamp = now().toISOString();
+    const record: StoredCustomTemplateRecord = {
+      templateId,
+      ownerId: viewer.uid,
+      authorName: viewer.name || (typeof body?.authorName === 'string' ? body.authorName.slice(0, 120) : 'VibeFolio Member'),
+      name,
+      description,
+      engine,
+      archetype,
+      sourceCode: sanitizer.sanitizedSource,
+      defaultTokens:
+        body?.defaultTokens && typeof body.defaultTokens === 'object' && !Array.isArray(body.defaultTokens)
+          ? (body.defaultTokens as Record<string, unknown>)
+          : undefined,
+      isPublic,
+      // Lock fork attribution immutably once created
+      forkedFrom: existing ? existing.forkedFrom : requestedForkedFrom,
+      sanitizedAt: timestamp,
+      updatedAt: timestamp,
+    };
+
+    await store.saveCustomTemplate(record);
+    res.json({ ok: true, template: record, findings: sanitizer.findings });
   });
 
   // --- Return JSON 404 for unknown /api/* paths ---

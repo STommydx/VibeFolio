@@ -12,49 +12,49 @@ interface ForbiddenRule {
 const LATEX_FORBIDDEN_RULES: ForbiddenRule[] = [
   {
     code: 'TEX_SHELL_ESCAPE',
-    pattern: /\\(?:immediate\s*)?\\?write\s*18\b|\\ShellEscape\b/i,
+    pattern: /\\(?:immediate\s*)?\\?write\s*18(?![0-9])|\\ShellEscape(?![a-zA-Z@])/i,
     message: 'Shell execution (\\write18 / \\ShellEscape) is strictly forbidden.',
     severity: 'error',
   },
   {
     code: 'TEX_FILE_IO',
-    pattern: /\\(?:openin|openout|closein|closeout|read|readline|write|newwrite|newread|immediate)\b/i,
+    pattern: /\\(?:openin|openout|closein|closeout|readline|read|write|newwrite|newread|immediate)(?![a-zA-Z@])/i,
     message: 'Direct TeX file I/O primitives (\\openin, \\openout, \\read, \\write, \\immediate) are blocked.',
     severity: 'error',
   },
   {
     code: 'TEX_FILE_INCLUDE',
-    pattern: /\\(?:input|include|includeonly|verbatiminput|lstinputlisting|InputIfFileExists|IfFileExists|open@file)\b/i,
+    pattern: /\\(?:input|include|includeonly|verbatiminput|lstinputlisting|InputIfFileExists|IfFileExists|open@file)(?![a-zA-Z@])/i,
     message: 'External file inclusion (\\input, \\include, \\IfFileExists) is blocked in sandboxed templates.',
     severity: 'error',
   },
   {
     code: 'TEX_LUA_EXEC',
-    pattern: /\\(?:directlua|latelua|luaexec|luadirect|luacode)\b/i,
+    pattern: /\\(?:directlua|latelua|luaexec|luadirect|luacode)(?![a-zA-Z@])/i,
     message: 'Embedded Lua execution primitives are blocked.',
     severity: 'error',
   },
   {
     code: 'TEX_CATCODE_MUTATION',
-    pattern: /\\(?:catcode|lccode|uccode|mathcode|delcode|sfcode|active)\b/i,
+    pattern: /\\(?:catcode|lccode|uccode|mathcode|delcode|sfcode|active)(?![a-zA-Z@])/i,
     message: 'Category code mutation (\\catcode) is blocked to prevent macro smuggling.',
     severity: 'error',
   },
   {
     code: 'TEX_CSNAME_SMUGGLING',
-    pattern: /\\(?:csname|endcsname|@namedef|@nameuse|expandafter\s*\\csname|scantokens)\b/i,
+    pattern: /\\(?:csname|endcsname|@namedef|@nameuse|expandafter\s*\\csname|scantokens)(?![a-zA-Z@])/i,
     message: 'Dynamic control sequence synthesis (\\csname / \\scantokens) is blocked.',
     severity: 'error',
   },
   {
     code: 'TEX_PDF_RAW_INJECTION',
-    pattern: /\\(?:special|pdfliteral|pdfobj|pdfannot|pdfcatalog|pdfnames|pdftrailer|pdfpageattr)\b/i,
+    pattern: /\\(?:special|pdfliteral|pdfobj|pdfannot|pdfcatalog|pdfnames|pdftrailer|pdfpageattr)(?![a-zA-Z@])/i,
     message: 'Raw PDF/DVI object injection primitives (\\special, \\pdfliteral, \\pdfobj) are blocked.',
     severity: 'error',
   },
   {
     code: 'TEX_LOWLEVEL_DEF_ABUSE',
-    pattern: /\\(?:let\s*\\[a-zA-Z@]+\s*\\(?:write|input|openin|openout|catcode|csname|directlua)|global\s*\\def\s*\\output)\b/i,
+    pattern: /\\(?:let\s*\\[a-zA-Z@]+\s*\\(?:write|input|openin|openout|catcode|csname|directlua)|global\s*\\def\s*\\output)(?![a-zA-Z@])/i,
     message: 'Aliasing restricted primitives via \\let or hijacking \\output is blocked.',
     severity: 'error',
   },
@@ -233,10 +233,10 @@ export function escapeLatexUrl(raw: string | undefined | null): string {
   }
   return cleaned
     .replace(/\\/g, '%5C')
-    .replace(/%/g, '\\%')
-    .replace(/#/g, '\\#')
     .replace(/\{/g, '%7B')
-    .replace(/\}/g, '%7D');
+    .replace(/\}/g, '%7D')
+    .replace(/%/g, '\\%')
+    .replace(/#/g, '\\#');
 }
 
 /**

@@ -590,6 +590,10 @@ describe('Cloud Run Express API Endpoints', () => {
     },
   };
 
+  const verifiedAtprotoDids: Record<string, string> = {
+    'viewer-bsky': 'did:plc:bskyfriend',
+  };
+
   const fakeStore: ServerStore = {
     async getShareLink(shareId) {
       return shareLinks[shareId] ?? null;
@@ -600,6 +604,9 @@ describe('Cloud Run Express API Endpoints', () => {
     },
     async getPublicProfile(uid) {
       return publicProfiles[uid] ?? null;
+    },
+    async getVerifiedAtprotoDid(uid) {
+      return verifiedAtprotoDids[uid] ?? null;
     },
     async hasFollowEdge(followerUid, targetUid) {
       return follows.has(`${followerUid}__${targetUid}`);

@@ -4,9 +4,9 @@ import {
   doc,
   getDocs,
   onSnapshot,
-  orderBy,
   query,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   type Unsubscribe,
@@ -40,22 +40,21 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 }
 
-// --- Public Profiles ---
+// --- Public Profiles (Non-PII discovery; verified ATProto DIDs live in server-owned verifiedAtprotoLinks) ---
 
 export async function upsertPublicProfile(user: User, extra?: Partial<PublicProfileCard>): Promise<void> {
   const now = new Date().toISOString();
   const handle =
     extra?.handle ||
     (user.email ? user.email.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '') : user.uid.slice(0, 12));
-  const payload: PublicProfileCard = stripUndefined({
+  const payload = stripUndefined({
     uid: user.uid,
     displayName: extra?.displayName || user.displayName || 'VibeFolio Member',
     handle,
     photoURL: extra?.photoURL || user.photoURL || '',
     headline: extra?.headline || '',
     bio: extra?.bio || '',
-    atprotoDid: extra?.atprotoDid,
-    atprotoHandle: extra?.atprotoHandle,
+    atprotoHandle: extra?.atprotoHandle || '',
     publicBranchId: extra?.publicBranchId || 'main',
     updatedAt: now,
   });
@@ -165,8 +164,13 @@ export function subscribeOwnerCircles(
 // --- Share Links ---
 
 export async function saveShareLink(link: ShareLink): Promise<void> {
+  const expiresDate = new Date(link.expiresAt);
+  const payload = {
+    ...stripUndefined(link),
+    expiresAtTs: Timestamp.fromDate(Number.isFinite(expiresDate.getTime()) ? expiresDate : new Date()),
+  };
   try {
-    await setDoc(doc(db, 'shareLinks', link.shareId), stripUndefined(link));
+    await setDoc(doc(db, 'shareLinks', link.shareId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `shareLinks/${link.shareId}`);
   }
@@ -241,7 +245,7 @@ export async function validateTemplateServerSide(
   return body as { safe: boolean; findings: SanitizerFinding[] };
 }
 
-// --- Live Review Comments (Firestore real-time sync gated by ShareViewerGrant) ---
+// --- Live Review Comments (Firestore real-time sync gated by ShareViewerGrant or ShareLink owner) ---
 
 export function subscribeShareComments(
   shareId: string,
@@ -279,29 +283,29 @@ export async function toggleResolveComment(commentId: string, resolved: boolean)
   }
 }
 
-// --- Custom Templates Community Gallery ---
+// --- Custom Templates Community Gallery (writes strictly sanitized server-side via Cloud Run API) ---
 
 export async function saveCustomTemplate(template: TemplateDefinition): Promise<void> {
-  const now = new Date().toISOString();
-  const payload = stripUndefined({
-    templateId: template.id,
-    ownerId: template.ownerId,
-    authorName: template.authorName || 'VibeFolio Member',
-    name: template.name,
-    description: template.description,
-    engine: template.engine,
-    archetype: template.archetype,
-    sourceCode: template.customSource || '',
-    defaultTokens: template.defaultTokens || {},
-    isPublic: Boolean(template.isPublic),
-    forkedFrom: template.forkedFrom,
-    sanitizedAt: now,
-    updatedAt: now,
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/templates', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      templateId: template.id,
+      authorName: template.authorName || 'VibeFolio Member',
+      name: template.name,
+      description: template.description,
+      engine: template.engine,
+      archetype: template.archetype,
+      sourceCode: template.customSource || '',
+      defaultTokens: template.defaultTokens || {},
+      isPublic: Boolean(template.isPublic),
+      forkedFrom: template.forkedFrom,
+    }),
   });
-  try {
-    await setDoc(doc(db, 'customTemplates', template.id), payload);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `customTemplates/${template.id}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.error || `Failed to save custom template (${res.status})`);
   }
 }
 
