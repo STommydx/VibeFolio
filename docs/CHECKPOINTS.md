@@ -1,0 +1,58 @@
+# VibeFolio — Swarm Collaboration Model & Resumable Checkpoints
+
+> **Purpose:** Single source of truth for multi-agent parallel execution, Git workflow, and checkpoint resumability. If a session is interrupted at any time, a resumed session reads `docs/SPEC.md`, `docs/requirements-interview.md`, and this file, then resumes cleanly from the first unchecked (`[ ]`) checkpoint.
+
+---
+
+## 1. Rule #1 — Non-Negotiable Starter Tier Guardrail
+
+- **Target GCP Project:** `modular-beaker-btpdm` (verified `google/system:managedBy/GCP-SaaS` Starter Tier)
+- **Canonical Region:** `asia-southeast1` (`google/system:ai-builder-preferred-region/asia-southeast1`)
+- **Firestore Database:** `vibefolio-db` (Enterprise, `--free-tier-limited`)
+- **Zero Cost Guarantee:** NEVER switch to or deploy on any other GCP project. NEVER attach billing, upgrade out of Starter Tier, run `gcloud services enable`, or provision paid infrastructure.
+
+---
+
+## 2. Parallel Swarm + Git Collaboration Model
+
+To maximize parallel throughput without merge conflicts or lost work:
+
+1. **Contract-First Waves (Coordinator-Led):**
+   - The **Coordinator** owns `main`, shared TypeScript contracts (`src/types/*`), `firebase-blueprint.json`, checkpoint merges, cloud deployments, and pushing to `origin/main`.
+   - Before each parallel wave, the Coordinator freezes and commits the shared interfaces/contracts so every worker compiles against the exact same types.
+2. **Disjoint Ownership + Isolated Worker Workspaces:**
+   - Each Swarm worker is assigned a **disjoint directory slice** (e.g., `src/compilers/typst/` vs `src/compilers/latex/`, `server/` vs `src/ai/`, `src/components/studio/` vs `src/components/social/`) and works in its own `share` workspace (or dedicated feature branch `swarm/<worker>-<cp>`).
+   - Workers commit frequently inside their own workspace/branch as they make progress (`feat(<scope>): ...`) and **never** push directly to `main`.
+3. **Native Swarm Board Protocol:**
+   - Workers receive clear briefs on the Swarm board with: exact files owned, frozen contracts to import, forbidden files (outside their slice), and verification commands (`bun run typecheck` / `bun test`).
+   - When a worker finishes (or hits a contract blocker), it posts a concise handoff message to `@coordinator` with its branch/workspace commit SHA, files added/modified, and verification output.
+4. **Checkpoint Merge & Push Gates:**
+   - After each wave finishes, the Coordinator merges worker branches into `main`, resolves any integration glue (`src/App.tsx`, exports, routes), runs full typecheck + unit tests + build, updates this checklist with the checkpoint commit SHA, commits (`checkpoint(CPx): ...`), and pushes to `origin/main`.
+5. **Resumability Protocol:**
+   - Check `git log -n 5 --oneline` and the Checkpoint Table below.
+   - Any completed (`[x]`) checkpoint is already merged, verified, and pushed to `origin/main`.
+   - Resume immediately at the first `[ ]` checkpoint (killing any stale workers from a prior run if needed).
+
+---
+
+## 3. Checkpoint Plan & Live Progress
+
+| Checkpoint | Status | Commit SHA | Scope & Acceptance Criteria | Parallel Workers |
+|---|---|---|---|---|
+| **CP0** | `[x]` Done | `(this commit)` | Verify Starter Tier project (`modular-beaker-btpdm`, `asia-southeast1`), provision Firebase Web App + `vibefolio-db` (`--free-tier-limited`) + Google Sign-In, write `docs/CHECKPOINTS.md` & `firebase-blueprint.json`. | Coordinator |
+| **CP1** | `[ ]` In Progress | — | App scaffold (`package.json`, Vite, Tailwind, TS), frozen contracts (`src/types/*`), Career+Academic schema, JSON Resume & BibTeX importers/exporters, multilingual sample profiles (EN + CJK), Git-like branching/diff/selective-pull engine + unit tests. | Coordinator |
+| **CP2** | `[ ]` Pending | — | Client-side WASM compilers + OPFS/IndexedDB CDN cache + **10 Typst templates** + **10 LaTeX templates** (10 distinct archetypes mirrored) + strict TeX Security Sanitizer + PDF.js preview + unit tests. | `typst-engine`, `latex-engine` |
+| **CP3** | `[ ]` Pending | — | Cloud Run Express server (`server.js`), Firebase Admin ID token verification, Field-Level Visibility & Blind-Review Redaction Engine, Google-auth Share-Link APIs, ATProto `client-metadata.json` & XRPC helpers, BYOK browser-direct LLM client + WebCrypto encrypted vault + grounded JD tailoring/parser. | `backend-api`, `ai-byok` |
+| **CP4** | `[ ]` Pending | — | Full Studio Playground UI (no login wall), Career+Academic editor, visual diff/merge UI, BYOK AI assistant drawer, Template Designer & Community Gallery, Visibility Matrix & Circles, `/s/:token` Google-auth Share Viewer + live Firestore anchored comments, Follow Directory & ATProto bridge UI. | `studio-ui`, `social-share-ui` |
+| **CP5** | `[ ]` Pending | — | Write `firestore.rules`, independent `firebase-rules-auditor` audit (score >= 4/5), ESLint rules check, release ruleset to `vibefolio-db`; run full 20-template hostile fuzzing suite + share-link/redaction zero-leak test suite. | Coordinator + `qa-fuzzer` + `firebase-rules-auditor` |
+| **CP6** | `[ ]` Pending | — | Deploy to Cloud Run (`modular-beaker-btpdm`, `asia-southeast1`), authorize Cloud Run URLs + `localhost` in Firebase Auth, live browser E2E smoke test, check `vibefolio.cloud.run` availability & suggest alternatives (wait for user confirmation to map). | Coordinator + `browser` |
+
+---
+
+## 4. Resuming After an Interruption
+
+If this conversation stops mid-checkpoint:
+1. Run `git status && git log -n 5 --oneline` in `/home/antigravity/STommydx/VibeFolio`.
+2. Read `docs/CHECKPOINTS.md` and `docs/SPEC.md`.
+3. Re-verify `modular-beaker-btpdm` Starter Tier tag before any cloud action (Rule #1).
+4. Continue from the first `[ ]` checkpoint above.

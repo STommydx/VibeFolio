@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "modular-beaker-btpdm",
+    "production": "modular-beaker-btpdm"
+  }
+}

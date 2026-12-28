@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyAshGnYMVwuuXl8SEKKPcq-LqOFFU5vozQ",
+  "appId": "1:598863926250:web:b71a7f29d811341867d893",
+  "authDomain": "modular-beaker-btpdm.firebaseapp.com",
+  "messagingSenderId": "598863926250",
+  "projectId": "modular-beaker-btpdm",
+  "projectNumber": "598863926250",
+  "storageBucket": "modular-beaker-btpdm.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "vibefolio-db"
+}

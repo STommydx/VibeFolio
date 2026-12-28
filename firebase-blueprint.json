@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "Public User Profile",
+      "description": "Public directory metadata for a VibeFolio user (contains no private career data).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "handle": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "photoURL": { "type": "string", "maxLength": 2048 },
+        "headline": { "type": "string", "maxLength": 200 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "atprotoDid": { "type": "string", "maxLength": 256 },
+        "atprotoHandle": { "type": "string", "maxLength": 256 },
+        "publicBranchId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "displayName", "updatedAt"]
+    },
+    "ResumeBranch": {
+      "title": "Resume Profile Branch",
+      "description": "Owner-only Git-like resume branch document storing active head commit, metadata, locale, visibility policy, and career data.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "isMain": { "type": "boolean" },
+        "parentBranchId": { "type": "string", "maxLength": 128 },
+        "headCommitId": { "type": "string", "maxLength": 128 },
+        "locale": { "type": "string", "maxLength": 32 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "designTokens": { "type": "object" },
+        "data": { "type": "object" },
+        "visibility": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "branchId", "name", "isMain", "locale", "templateId", "data", "updatedAt"]
+    },
+    "BranchCommit": {
+      "title": "Resume Branch Commit Snapshot",
+      "description": "Immutable owner-only snapshot of a resume branch at a point in time for diffs and cherry-picking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "commitId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "parentCommitId": { "type": "string", "maxLength": 128 },
+        "message": { "type": "string", "maxLength": 300 },
+        "locale": { "type": "string", "maxLength": 32 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "designTokens": { "type": "object" },
+        "data": { "type": "object" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "commitId", "branchId", "message", "data", "createdAt"]
+    },
+    "SharingCircle": {
+      "title": "Custom Sharing Circle",
+      "description": "Owner-only custom audience group (manual or synced from Bluesky/ATProto mutuals).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "circleId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "source": { "type": "string", "maxLength": 32 },
+        "memberUids": { "type": "array" },
+        "memberEmails": { "type": "array" },
+        "memberAtprotoDids": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "circleId", "name", "updatedAt"]
+    },
+    "ShareLink": {
+      "title": "Revocable Expiring Share Link",
+      "description": "Owner-managed share capability scoped to a branch, template, visibility tier, expiry, and blind-review flag. Resolved server-side by Cloud Run.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 },
+        "audienceTier": { "type": "string", "maxLength": 32 },
+        "allowedCircleIds": { "type": "array" },
+        "blindReview": { "type": "boolean" },
+        "maskOrganizations": { "type": "boolean" },
+        "revoked": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["shareId", "ownerId", "branchId", "templateId", "audienceTier", "blindReview", "revoked", "expiresAt", "createdAt"]
+    },
+    "ShareViewerGrant": {
+      "title": "Server-Issued Share Viewer Grant",
+      "description": "Server-owned record created by Cloud Run after verifying a viewer's Google Sign-In and share-link eligibility, enabling live comment access via Firestore Rules.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "viewerUid": { "type": "string", "maxLength": 128 },
+        "grantedAt": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["shareId", "ownerId", "viewerUid", "grantedAt", "expiresAt"]
+    },
+    "ReviewComment": {
+      "title": "Anchored Live Review Comment",
+      "description": "Real-time review comment anchored to a specific resume section/item on a shared link.",
+      "type": "object",
+      "properties": {
+        "commentId": { "type": "string", "maxLength": 128 },
+        "shareId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorPhotoURL": { "type": "string", "maxLength": 2048 },
+        "sectionKey": { "type": "string", "maxLength": 64 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["commentId", "shareId", "ownerId", "authorUid", "authorName", "sectionKey", "body", "resolved", "createdAt"]
+    },
+    "CustomTemplate": {
+      "title": "User-Authored Custom Template",
+      "description": "Sanitized Typst or LaTeX custom resume template shared with the community or kept private.",
+      "type": "object",
+      "properties": {
+        "templateId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "engine": { "type": "string", "maxLength": 16 },
+        "archetype": { "type": "string", "maxLength": 64 },
+        "sourceCode": { "type": "string", "maxLength": 100000 },
+        "defaultTokens": { "type": "object" },
+        "isPublic": { "type": "boolean" },
+        "forkedFrom": { "type": "string", "maxLength": 128 },
+        "sanitizedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["templateId", "ownerId", "name", "engine", "sourceCode", "isPublic", "updatedAt"]
+    },
+    "FollowEdge": {
+      "title": "User Follow Relationship",
+      "description": "Directed follow edge between authenticated VibeFolio users (docId: followerUid__targetUid).",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["followerUid", "targetUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/publicProfiles/{uid}": {
+      "schema": "PublicProfile",
+      "description": "Public directory profile cards (non-sensitive identity only)."
+    },
+    "/branches/{docId}": {
+      "schema": "ResumeBranch",
+      "description": "Owner-only resume branches (raw unredacted career data). Never readable by other users directly."
+    },
+    "/commits/{commitId}": {
+      "schema": "BranchCommit",
+      "description": "Owner-only immutable commit snapshots for Git-like diff and cherry-pick."
+    },
+    "/circles/{circleId}": {
+      "schema": "SharingCircle",
+      "description": "Owner-only custom sharing circles (manual or Bluesky-synced)."
+    },
+    "/shareLinks/{shareId}": {
+      "schema": "ShareLink",
+      "description": "Owner-managed share links; validated and resolved server-side by Cloud Run."
+    },
+    "/shareGrants/{grantId}": {
+      "schema": "ShareViewerGrant",
+      "description": "Server-owned (allow write: if false) viewer authorization grants written by Cloud Run after verifying Google Sign-In and share-link validity."
+    },
+    "/shareComments/{commentId}": {
+      "schema": "ReviewComment",
+      "description": "Live section-anchored review comments readable/writable only by the resume owner or a viewer with a valid server-issued ShareViewerGrant."
+    },
+    "/customTemplates/{templateId}": {
+      "schema": "CustomTemplate",
+      "description": "User-authored sanitized Typst/LaTeX templates (public gallery or private)."
+    },
+    "/follows/{edgeId}": {
+      "schema": "FollowEdge",
+      "description": "Directed social follow edges (followerUid__targetUid)."
+    }
+  }
+}
