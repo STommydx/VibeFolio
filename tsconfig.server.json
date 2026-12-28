@@ -18,5 +18,12 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["server/**/*.ts", "src/schemas/**/*.ts", "src/types/**/*.ts", "src/lib/texSanitizer.ts"]
+  "include": [
+    "server/**/*.ts",
+    "src/schemas/**/*.ts",
+    "src/types/**/*.ts",
+    "src/lib/texSanitizer.ts",
+    "src/lib/importers.ts",
+    "src/lib/versioning.ts"
+  ]
 }

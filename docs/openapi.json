@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "VibeFolio API",
-    "version": "1.0.0",
-    "description": "Typed REST API for VibeFolio — server-enforced field-level resume redaction, authenticated share links, custom template sanitization, and ATProto/Bluesky XRPC bridge. Generated directly from canonical Zod schemas."
+    "version": "1.1.0",
+    "description": "Typed programmatic REST API for VibeFolio — scoped Personal Access Tokens (PATs), Git-like resume branch CRUD/fork/diff/pull, JSON Resume & BibTeX import/export, server-enforced field-level redaction & share links, template sanitization, and ATProto/Bluesky XRPC bridge."
   },
   "servers": [
     {
@@ -18,6 +18,12 @@
         "scheme": "bearer",
         "bearerFormat": "JWT",
         "description": "Firebase Authentication ID token obtained via Google Sign-In."
+      },
+      "PersonalAccessTokenAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "vf_pat_*",
+        "description": "Scoped, revocable Personal Access Token (vf_pat_...) minted via POST /api/v1/tokens. Stored server-side as SHA-256 hash only."
       }
     },
     "schemas": {
@@ -46,141 +52,73 @@
           "timestamp"
         ]
       },
-      "AtprotoClientMetadata": {
-        "type": "object",
-        "properties": {
-          "client_id": {
-            "type": "string",
-            "format": "uri"
-          },
-          "client_name": {
-            "type": "string"
-          },
-          "client_uri": {
-            "type": "string",
-            "format": "uri"
-          },
-          "redirect_uris": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uri"
-            }
-          },
-          "scope": {
-            "type": "string"
-          },
-          "grant_types": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "response_types": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "token_endpoint_auth_method": {
-            "type": "string",
-            "enum": [
-              "none"
-            ]
-          },
-          "application_type": {
-            "type": "string",
-            "enum": [
-              "web"
-            ]
-          },
-          "dpop_bound_access_tokens": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          }
-        },
-        "required": [
-          "client_id",
-          "client_name",
-          "client_uri",
-          "redirect_uris",
-          "scope",
-          "grant_types",
-          "response_types",
-          "token_endpoint_auth_method",
-          "application_type",
-          "dpop_bound_access_tokens"
+      "ApiTokenScope": {
+        "type": "string",
+        "enum": [
+          "profiles:read",
+          "profiles:write",
+          "shares:read",
+          "shares:write",
+          "templates:write"
         ]
       },
-      "AtprotoLexiconsResponse": {
+      "ApiTokenMetadata": {
         "type": "object",
         "properties": {
-          "lexicons": {
-            "type": "object",
-            "additionalProperties": {}
-          }
-        },
-        "required": [
-          "lexicons"
-        ]
-      },
-      "BlueskyMutualProfile": {
-        "type": "object",
-        "properties": {
-          "did": {
+          "tokenId": {
             "type": "string"
           },
-          "handle": {
+          "ownerId": {
             "type": "string"
           },
-          "displayName": {
+          "label": {
             "type": "string"
           },
-          "avatar": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "did",
-          "handle"
-        ]
-      },
-      "BlueskyMutualsResponse": {
-        "type": "object",
-        "properties": {
-          "actor": {
+          "tokenPrefix": {
             "type": "string"
           },
-          "actorDid": {
-            "type": "string"
-          },
-          "followsCount": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "followersCount": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "mutuals": {
+          "scopes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/BlueskyMutualProfile"
+              "$ref": "#/components/schemas/ApiTokenScope"
             }
           },
-          "truncated": {
+          "revoked": {
             "type": "boolean"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "type": "string"
           }
         },
         "required": [
-          "actor",
-          "actorDid",
-          "followsCount",
-          "followersCount",
-          "mutuals",
-          "truncated"
+          "tokenId",
+          "ownerId",
+          "label",
+          "tokenPrefix",
+          "scopes",
+          "revoked",
+          "expiresAt",
+          "createdAt"
+        ]
+      },
+      "ListApiTokensResponse": {
+        "type": "object",
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenMetadata"
+            }
+          }
+        },
+        "required": [
+          "tokens"
         ]
       },
       "SanitizerFinding": {
@@ -237,6 +175,75 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "CreateApiTokenResponse": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/ApiTokenMetadata"
+          },
+          "plaintextToken": {
+            "type": "string",
+            "description": "Displayed once at creation time; never stored in plaintext."
+          }
+        },
+        "required": [
+          "token",
+          "plaintextToken"
+        ]
+      },
+      "CreateApiTokenRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenScope"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          },
+          "expiresInDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 90
+          }
+        },
+        "required": [
+          "label",
+          "scopes"
+        ]
+      },
+      "RevokeApiTokenResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "tokenId": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "tokenId",
+          "revoked"
         ]
       },
       "LocaleCode": {
@@ -1213,6 +1220,800 @@
           "references"
         ]
       },
+      "AudienceLevel": {
+        "type": "string",
+        "enum": [
+          "public",
+          "followers",
+          "mutuals",
+          "circles",
+          "private"
+        ]
+      },
+      "VisibilityRule": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/AudienceLevel"
+          },
+          "circleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "VisibilityPolicy": {
+        "type": "object",
+        "properties": {
+          "defaultLevel": {
+            "$ref": "#/components/schemas/AudienceLevel"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "basics": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "work": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "education": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "skills": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "projects": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "publications": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "grants": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "teaching": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "talks": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "patents": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "service": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "advising": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "awards": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "certificates": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "volunteer": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "languages": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "interests": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "references": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/VisibilityRule"
+                }
+              }
+            ]
+          },
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/VisibilityRule"
+            }
+          },
+          "sensitiveFields": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "phone": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "location.address": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "location.postalCode": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "url": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "photoUrl": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "pronouns": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "education.score": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  },
+                  "work.compensation": {
+                    "$ref": "#/components/schemas/VisibilityRule"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/VisibilityRule"
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "defaultLevel",
+          "sections",
+          "items",
+          "sensitiveFields"
+        ]
+      },
+      "ResumeBranch": {
+        "type": "object",
+        "properties": {
+          "docId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "isMain": {
+            "type": "boolean"
+          },
+          "parentBranchId": {
+            "type": "string"
+          },
+          "headCommitId": {
+            "type": "string"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "designTokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CareerProfile"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityPolicy"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ownerId",
+          "branchId",
+          "name",
+          "isMain",
+          "headCommitId",
+          "locale",
+          "templateId",
+          "designTokens",
+          "data",
+          "visibility",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ListBranchesResponse": {
+        "type": "object",
+        "properties": {
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResumeBranch"
+            }
+          }
+        },
+        "required": [
+          "branches"
+        ]
+      },
+      "GetBranchResponse": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "$ref": "#/components/schemas/ResumeBranch"
+          }
+        },
+        "required": [
+          "branch"
+        ]
+      },
+      "BranchCommit": {
+        "type": "object",
+        "properties": {
+          "commitId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "parentCommitId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "designTokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CareerProfile"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commitId",
+          "ownerId",
+          "branchId",
+          "message",
+          "locale",
+          "templateId",
+          "designTokens",
+          "data",
+          "createdAt"
+        ]
+      },
+      "UpsertBranchResponse": {
+        "type": "object",
+        "properties": {
+          "branch": {
+            "$ref": "#/components/schemas/ResumeBranch"
+          },
+          "commit": {
+            "$ref": "#/components/schemas/BranchCommit"
+          }
+        },
+        "required": [
+          "branch",
+          "commit"
+        ]
+      },
+      "UpsertBranchRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9._-]+$"
+          },
+          "designTokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CareerProfile"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/VisibilityPolicy"
+          },
+          "commitMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "default": "API update"
+          }
+        },
+        "required": [
+          "name",
+          "data"
+        ]
+      },
+      "DeleteBranchResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "branchId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "branchId"
+        ]
+      },
+      "ForkBranchRequest": {
+        "type": "object",
+        "properties": {
+          "newBranchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9._-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "newBranchId",
+          "name"
+        ]
+      },
+      "ListCommitsResponse": {
+        "type": "object",
+        "properties": {
+          "branchId": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchCommit"
+            }
+          }
+        },
+        "required": [
+          "branchId",
+          "commits"
+        ]
+      },
+      "ItemDiffEntry": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "$ref": "#/components/schemas/SectionKey"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified",
+              "unchanged"
+            ]
+          },
+          "before": {},
+          "after": {},
+          "changedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "section",
+          "itemId",
+          "label",
+          "status"
+        ]
+      },
+      "BranchDiffResponse": {
+        "type": "object",
+        "properties": {
+          "baseBranchId": {
+            "type": "string"
+          },
+          "targetBranchId": {
+            "type": "string"
+          },
+          "diffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemDiffEntry"
+            }
+          }
+        },
+        "required": [
+          "baseBranchId",
+          "targetBranchId",
+          "diffs"
+        ]
+      },
+      "PullCandidate": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "$ref": "#/components/schemas/SectionKey"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "changeType": {
+            "type": "string",
+            "enum": [
+              "new_in_main",
+              "updated_in_main",
+              "conflict"
+            ]
+          },
+          "mainValue": {},
+          "branchValue": {}
+        },
+        "required": [
+          "section",
+          "itemId",
+          "label",
+          "changeType"
+        ]
+      },
+      "SelectivePullResponse": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullCandidate"
+            }
+          },
+          "branch": {
+            "$ref": "#/components/schemas/ResumeBranch"
+          },
+          "commit": {
+            "$ref": "#/components/schemas/BranchCommit"
+          }
+        },
+        "required": [
+          "applied",
+          "candidates"
+        ]
+      },
+      "SelectivePullRequest": {
+        "type": "object",
+        "properties": {
+          "selectedKeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "section": {
+                  "$ref": "#/components/schemas/SectionKey"
+                },
+                "itemId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "section",
+                "itemId"
+              ]
+            }
+          },
+          "commitMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      },
+      "ImportJsonResumeRequest": {
+        "type": "object",
+        "properties": {
+          "jsonResume": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "commitMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "default": "Imported JSON Resume via API"
+          }
+        },
+        "required": [
+          "jsonResume"
+        ]
+      },
+      "ImportBibtexResponse": {
+        "type": "object",
+        "properties": {
+          "importedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "branch": {
+            "$ref": "#/components/schemas/ResumeBranch"
+          },
+          "commit": {
+            "$ref": "#/components/schemas/BranchCommit"
+          }
+        },
+        "required": [
+          "importedCount",
+          "branch",
+          "commit"
+        ]
+      },
+      "ImportBibtexRequest": {
+        "type": "object",
+        "properties": {
+          "bibtex": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "append",
+              "replace"
+            ],
+            "default": "append"
+          },
+          "commitMessage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "default": "Imported BibTeX publications via API"
+          }
+        },
+        "required": [
+          "bibtex"
+        ]
+      },
+      "ShareLink": {
+        "type": "object",
+        "properties": {
+          "shareId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "audienceTier": {
+            "$ref": "#/components/schemas/AudienceLevel"
+          },
+          "allowedCircleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blindReview": {
+            "type": "boolean"
+          },
+          "maskOrganizations": {
+            "type": "boolean"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "shareId",
+          "ownerId",
+          "branchId",
+          "templateId",
+          "label",
+          "audienceTier",
+          "allowedCircleIds",
+          "blindReview",
+          "maskOrganizations",
+          "revoked",
+          "expiresAt",
+          "createdAt"
+        ]
+      },
+      "ListShareLinksResponse": {
+        "type": "object",
+        "properties": {
+          "shareLinks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShareLink"
+            }
+          }
+        },
+        "required": [
+          "shareLinks"
+        ]
+      },
+      "CreateShareLinkResponse": {
+        "type": "object",
+        "properties": {
+          "shareLink": {
+            "$ref": "#/components/schemas/ShareLink"
+          },
+          "shareUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "shareLink",
+          "shareUrl"
+        ]
+      },
+      "CreateShareLinkRequest": {
+        "type": "object",
+        "properties": {
+          "branchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9._-]+$"
+          },
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9._-]+$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "audienceTier": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AudienceLevel"
+              },
+              {
+                "default": "public"
+              }
+            ]
+          },
+          "allowedCircleIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "maxItems": 50,
+            "default": []
+          },
+          "blindReview": {
+            "type": "boolean",
+            "default": false
+          },
+          "maskOrganizations": {
+            "type": "boolean",
+            "default": false
+          },
+          "expiresInDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365,
+            "default": 7
+          }
+        },
+        "required": [
+          "branchId",
+          "label"
+        ]
+      },
+      "RevokeShareLinkResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "shareId": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "shareId",
+          "revoked"
+        ]
+      },
       "RedactionSummary": {
         "type": "object",
         "properties": {
@@ -1296,16 +2097,6 @@
           "expiresAt",
           "profile",
           "redactionSummary"
-        ]
-      },
-      "AudienceLevel": {
-        "type": "string",
-        "enum": [
-          "public",
-          "followers",
-          "mutuals",
-          "circles",
-          "private"
         ]
       },
       "RedactedUserProfileResponse": {
@@ -1566,6 +2357,143 @@
           "engine",
           "sourceCode"
         ]
+      },
+      "AtprotoClientMetadata": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uri"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "client_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "scope": {
+            "type": "string"
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          },
+          "application_type": {
+            "type": "string",
+            "enum": [
+              "web"
+            ]
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "client_name",
+          "client_uri",
+          "redirect_uris",
+          "scope",
+          "grant_types",
+          "response_types",
+          "token_endpoint_auth_method",
+          "application_type",
+          "dpop_bound_access_tokens"
+        ]
+      },
+      "AtprotoLexiconsResponse": {
+        "type": "object",
+        "properties": {
+          "lexicons": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "lexicons"
+        ]
+      },
+      "BlueskyMutualProfile": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "handle"
+        ]
+      },
+      "BlueskyMutualsResponse": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "actorDid": {
+            "type": "string"
+          },
+          "followsCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "followersCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mutuals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlueskyMutualProfile"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "actor",
+          "actorDid",
+          "followsCount",
+          "followersCount",
+          "mutuals",
+          "truncated"
+        ]
       }
     },
     "parameters": {}
@@ -1612,19 +2540,107 @@
         }
       }
     },
-    "/client-metadata.json": {
+    "/api/v1/tokens": {
       "get": {
-        "summary": "AT Protocol OAuth client metadata (DPoP bound)",
+        "summary": "List Personal Access Tokens (metadata only, never hashes)",
         "tags": [
-          "ATProto"
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
         ],
         "responses": {
           "200": {
-            "description": "ATProto OAuth client metadata JSON dynamically bound to the request origin.",
+            "description": "Active and revoked tokens for the signed-in user.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AtprotoClientMetadata"
+                  "$ref": "#/components/schemas/ListApiTokensResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PATs cannot manage PATs; interactive Google Sign-In required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Mint a new scoped Personal Access Token (plaintext returned once)",
+        "tags": [
+          "API Tokens"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token minted; store plaintextToken securely as it will not be shown again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateApiTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid label, scopes, or expiry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interactive Google Sign-In required to mint PATs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1632,31 +2648,11 @@
         }
       }
     },
-    "/api/atproto/lexicons": {
-      "get": {
-        "summary": "Custom VibeFolio ATProto Lexicon schemas",
+    "/api/v1/tokens/{tokenId}": {
+      "delete": {
+        "summary": "Revoke a Personal Access Token immediately",
         "tags": [
-          "ATProto"
-        ],
-        "responses": {
-          "200": {
-            "description": "Lexicon JSON definitions for app.vibefolio.profile and app.vibefolio.template.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AtprotoLexiconsResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/atproto/mutuals/{actor}": {
-      "get": {
-        "summary": "Fetch Bluesky mutuals via direct AppView XRPC",
-        "tags": [
-          "ATProto"
+          "API Tokens"
         ],
         "security": [
           {
@@ -1668,26 +2664,225 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 256
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
             },
             "required": true,
-            "name": "actor",
+            "name": "tokenId",
             "in": "path"
           }
         ],
         "responses": {
           "200": {
-            "description": "Computed mutuals for the requested Bluesky handle or DID.",
+            "description": "Token revoked.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BlueskyMutualsResponse"
+                  "$ref": "#/components/schemas/RevokeApiTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Interactive Google Sign-In required or not token owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Token not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches": {
+      "get": {
+        "summary": "List all resume branches owned by the authenticated user (scope: profiles:read)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned branches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListBranchesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}": {
+      "get": {
+        "summary": "Fetch a single owned resume branch (scope: profiles:read)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Branch data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetBranchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Create or update a resume branch and record a commit snapshot (scope: profiles:write)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertBranchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Branch saved with new commit snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertBranchResponse"
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid actor handle or DID.",
+            "description": "Validation error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1697,7 +2892,771 @@
             }
           },
           "401": {
-            "description": "Missing or invalid Firebase ID token.",
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a non-main tailored branch (scope: profiles:write)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Branch deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteBranchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cannot delete main branch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/fork": {
+      "post": {
+        "summary": "Fork a new tailored resume branch from an existing branch (scope: profiles:write)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkBranchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Forked branch and initial commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertBranchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid target branch ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Target branch already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/commits": {
+      "get": {
+        "summary": "List immutable commit snapshots for a branch (scope: profiles:read)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Commit history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListCommitsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/diff": {
+      "get": {
+        "summary": "Compute structural diff between a branch and another branch (default: main) (scope: profiles:read)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": false,
+            "name": "against",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Field- and item-level diff entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchDiffResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Base or target branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/pull": {
+      "post": {
+        "summary": "Preview or apply selective cherry-pick updates from main into a branch (scope: profiles:write)",
+        "tags": [
+          "Branches (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectivePullRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pull candidates (preview) or updated branch & commit (when selectedKeys provided).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectivePullResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cannot pull main into itself or invalid payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Main or target branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/export/json-resume": {
+      "get": {
+        "summary": "Export branch as JSON Resume v1.0.0 with x-vibefolio academic extension (scope: profiles:read)",
+        "tags": [
+          "Import / Export (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON Resume v1.0.0 payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/import/json-resume": {
+      "post": {
+        "summary": "Import JSON Resume v1.0.0 payload into a branch with commit snapshot (scope: profiles:write)",
+        "tags": [
+          "Import / Export (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportJsonResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Imported branch & commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpsertBranchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON Resume payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/export/bibtex": {
+      "get": {
+        "summary": "Export branch academic publications as BibTeX (.bib) (scope: profiles:read)",
+        "tags": [
+          "Import / Export (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "BibTeX entries.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/branches/{branchId}/import/bibtex": {
+      "post": {
+        "summary": "Parse BibTeX entries and merge/replace publications on a branch (scope: profiles:write)",
+        "tags": [
+          "Import / Export (v1)"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportBibtexRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated branch & commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportBibtexResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or empty BibTeX.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "summary": "List share links owned by the authenticated user (scope: shares:read)",
+        "tags": [
+          "Sharing"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned share links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListShareLinksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a revocable, expiring share link scoped to a branch & policy (scope: shares:write)",
+        "tags": [
+          "Sharing"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created share link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateShareLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shares/{shareId}": {
+      "delete": {
+        "summary": "Revoke a share link immediately (scope: shares:write)",
+        "tags": [
+          "Sharing"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "shareId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Share link revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeShareLinkResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not share link owner or insufficient scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Share link not found.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1711,14 +3670,16 @@
     },
     "/api/shares/{shareId}": {
       "get": {
-        "summary": "Resolve a protected share link with server-side field redaction & blind review",
-        "description": "Requires verified Google Sign-In. Enforces revocation, expiration, audience tier, sharing circles, field-level redaction, and optional blind-review anonymization, then upserts a server-owned ShareViewerGrant for live comments.",
+        "summary": "Resolve a protected share link with server-side field redaction & blind review (scope: shares:read)",
         "tags": [
           "Sharing"
         ],
         "security": [
           {
             "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
           }
         ],
         "parameters": [
@@ -1746,7 +3707,7 @@
             }
           },
           "401": {
-            "description": "Authentication required (Google Sign-In mandatory for viewing shares).",
+            "description": "Authentication required.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1756,7 +3717,7 @@
             }
           },
           "403": {
-            "description": "Share link revoked or viewer outside allowed audience/circle.",
+            "description": "Share link revoked, insufficient scope, or outside allowed audience/circle.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1790,13 +3751,16 @@
     },
     "/api/profiles/{targetUid}/{branchId}": {
       "get": {
-        "summary": "Fetch a user profile branch redacted for the authenticated viewer relationship",
+        "summary": "Fetch a user profile branch redacted for the authenticated viewer relationship (scope: profiles:read)",
         "tags": [
           "Profiles"
         ],
         "security": [
           {
             "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
           }
         ],
         "parameters": [
@@ -1825,7 +3789,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Server-redacted profile branch for the viewer audience tier.",
+            "description": "Server-redacted profile branch.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1836,6 +3800,16 @@
           },
           "401": {
             "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Insufficient token scope.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1859,13 +3833,16 @@
     },
     "/api/templates/validate": {
       "post": {
-        "summary": "Validate custom LaTeX or Typst template source against security sanitizer",
+        "summary": "Validate custom LaTeX or Typst template source against security sanitizer (scope: templates:write)",
         "tags": [
           "Templates"
         ],
         "security": [
           {
             "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
           }
         ],
         "requestBody": {
@@ -1914,13 +3891,16 @@
     },
     "/api/templates": {
       "post": {
-        "summary": "Sanitize and save a custom Typst or LaTeX template server-side",
+        "summary": "Sanitize and save a custom Typst or LaTeX template server-side (scope: templates:write)",
         "tags": [
           "Templates"
         ],
         "security": [
           {
             "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
           }
         ],
         "requestBody": {
@@ -1945,7 +3925,7 @@
             }
           },
           "400": {
-            "description": "Invalid payload or template blocked by security sanitizer.",
+            "description": "Invalid payload or blocked by security sanitizer.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1965,7 +3945,107 @@
             }
           },
           "403": {
-            "description": "Attempted to overwrite another user template.",
+            "description": "Insufficient scope or attempted cross-owner overwrite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-metadata.json": {
+      "get": {
+        "summary": "AT Protocol OAuth client metadata (DPoP bound)",
+        "tags": [
+          "ATProto"
+        ],
+        "responses": {
+          "200": {
+            "description": "ATProto OAuth client metadata JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtprotoClientMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/atproto/lexicons": {
+      "get": {
+        "summary": "Custom VibeFolio ATProto Lexicon schemas",
+        "tags": [
+          "ATProto"
+        ],
+        "responses": {
+          "200": {
+            "description": "Lexicon definitions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtprotoLexiconsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/atproto/mutuals/{actor}": {
+      "get": {
+        "summary": "Fetch Bluesky mutuals via direct AppView XRPC (scope: profiles:read)",
+        "tags": [
+          "ATProto"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          },
+          {
+            "PersonalAccessTokenAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "required": true,
+            "name": "actor",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computed mutuals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlueskyMutualsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid actor handle or DID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
             "content": {
               "application/json": {
                 "schema": {

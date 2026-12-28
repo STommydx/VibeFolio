@@ -1,5 +1,5 @@
-import type { CareerProfile, PublicationItem } from '../types/career';
-import { CareerProfileSchema } from '../schemas/career';
+import type { CareerProfile, PublicationItem } from '../types/career.js';
+import { CareerProfileSchema } from '../schemas/career.js';
 
 function uid(prefix: string, idx: number): string {
   return `${prefix}-${idx + 1}-${Math.random().toString(36).slice(2, 7)}`;

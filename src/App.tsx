@@ -8,6 +8,7 @@ import {
   FileText,
   GitBranch,
   Globe,
+  KeyRound,
   LayoutTemplate,
   LogIn,
   LogOut,
@@ -63,8 +64,9 @@ import { TemplateStudioPanel } from './components/social/TemplateStudioPanel';
 import { VisibilitySharePanel } from './components/social/VisibilitySharePanel';
 import { ShareViewerPage } from './components/social/ShareViewerPage';
 import { SocialAtprotoPanel } from './components/social/SocialAtprotoPanel';
+import { ApiTokensPanel } from './components/social/ApiTokensPanel';
 
-type WorkspaceTab = 'editor' | 'templates' | 'versioning' | 'ai' | 'privacy' | 'social';
+type WorkspaceTab = 'editor' | 'templates' | 'versioning' | 'ai' | 'privacy' | 'social' | 'api';
 
 function parseShareIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/s\/([a-zA-Z0-9._-]+)\/?$/);
@@ -446,6 +448,7 @@ export default function App() {
     { id: 'ai', label: 'AI Studio (BYOK)', icon: Sparkles },
     { id: 'privacy', label: 'Privacy & Share', icon: Shield, badge: shareLinks.length ? `${shareLinks.length}` : undefined },
     { id: 'social', label: 'People & Bluesky', icon: Users },
+    { id: 'api', label: 'Developer API', icon: KeyRound },
   ];
 
   const standaloneUrl = typeof window !== 'undefined' ? window.location.href : '/';
@@ -795,6 +798,13 @@ export default function App() {
                 setPublicProfiles(list);
                 showToast('Updated public profile');
               }}
+              onRequireSignIn={handleSignIn}
+            />
+          )}
+
+          {activeTab === 'api' && (
+            <ApiTokensPanel
+              isAuthenticated={Boolean(user)}
               onRequireSignIn={handleSignIn}
             />
           )}

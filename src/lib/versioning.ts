@@ -5,7 +5,7 @@ import type {
   PullCandidate,
   ResumeBranch,
   SectionKey,
-} from '../types/career';
+} from '../types/career.js';
 
 export const ARRAY_SECTIONS: Exclude<SectionKey, 'basics'>[] = [
   'work',

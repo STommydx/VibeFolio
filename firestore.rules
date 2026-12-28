@@ -426,5 +426,10 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isAuthenticated() && resource.data.followerUid == request.auth.uid;
     }
+
+    // Server-only SHA-256 Personal Access Token records (managed exclusively via Cloud Run Admin SDK)
+    match /apiTokens/{tokenId} {
+      allow read, write: if false;
+    }
   }
 }

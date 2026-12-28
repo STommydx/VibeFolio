@@ -168,6 +168,24 @@
         "createdAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["followerUid", "targetUid", "createdAt"]
+    },
+    "ApiToken": {
+      "title": "Server-Owned Personal Access Token Record",
+      "description": "Server-only (Admin SDK) SHA-256 hashed Personal Access Token record for programmatic /api/v1/* access. Plaintext tokens are never persisted.",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 100 },
+        "tokenPrefix": { "type": "string", "maxLength": 32 },
+        "tokenHash": { "type": "string", "maxLength": 64 },
+        "scopes": { "type": "array" },
+        "revoked": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "lastUsedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["tokenId", "ownerId", "label", "tokenPrefix", "tokenHash", "scopes", "revoked", "expiresAt", "createdAt"]
     }
   },
   "firestore": {
@@ -178,6 +196,10 @@
     "/verifiedAtprotoLinks/{uid}": {
       "schema": "VerifiedAtprotoLink",
       "description": "Server-owned cryptographically verified ATProto DID bindings for circle matching."
+    },
+    "/apiTokens/{tokenId}": {
+      "schema": "ApiToken",
+      "description": "Server-only (allow read, write: if false) SHA-256 hashed Personal Access Tokens managed exclusively via Cloud Run /api/v1/tokens."
     },
     "/branches/{docId}": {
       "schema": "ResumeBranch",
