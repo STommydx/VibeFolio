@@ -15,6 +15,13 @@ import {
   type ShareLink,
   type SharingCircle,
 } from '../src/types/career.js';
+import {
+  buildOpenApiDocument,
+  HealthResponseSchema,
+  SaveCustomTemplateRequestSchema,
+  ValidateTemplateRequestSchema,
+  type StoredCustomTemplateRecord,
+} from '../src/schemas/openapi.js';
 import { sanitizeTemplateSource } from '../src/lib/texSanitizer.js';
 import {
   buildAtprotoClientMetadata,
@@ -89,21 +96,7 @@ export interface ShareViewerGrantRecord {
   expiresAt: string;
 }
 
-export interface StoredCustomTemplateRecord {
-  templateId: string;
-  ownerId: string;
-  authorName: string;
-  name: string;
-  description: string;
-  engine: 'typst' | 'latex';
-  archetype: string;
-  sourceCode: string;
-  defaultTokens?: Record<string, unknown>;
-  isPublic: boolean;
-  forkedFrom?: string;
-  sanitizedAt: string;
-  updatedAt: string;
-}
+export type { StoredCustomTemplateRecord };
 
 export interface ServerStore {
   getShareLink(shareId: string): Promise<ShareLink | null>;
@@ -137,16 +130,16 @@ function getOrInitFirebaseAdmin(): { adminApp: FirebaseAdminApp; db: Firestore }
   if (!cachedAdminApp) {
     const existing = getApps();
     cachedAdminApp =
-      existing.length > 0
-        ? existing[0]
-        : initializeApp({
-            projectId: config.projectId,
-          });
+      existing[0] ??
+      initializeApp({
+        projectId: config.projectId,
+      });
   }
+  const adminApp = cachedAdminApp;
   if (!cachedFirestore) {
-    cachedFirestore = getFirestore(cachedAdminApp, config.firestoreDatabaseId);
+    cachedFirestore = getFirestore(adminApp, config.firestoreDatabaseId);
   }
-  return { adminApp: cachedAdminApp, db: cachedFirestore };
+  return { adminApp, db: cachedFirestore };
 }
 
 function createFirestoreServerStore(): ServerStore {
@@ -249,13 +242,12 @@ function isSafeDocSegment(value: string): boolean {
 }
 
 function deriveRequestOrigin(req: Request): string {
-  const forwardedProtoRaw = String(req.headers['x-forwarded-proto'] || '')
-    .split(',')[0]
+  const forwardedProtoRaw = (String(req.headers['x-forwarded-proto'] || '').split(',')[0] ?? '')
     .trim()
     .toLowerCase();
-  const hostRaw = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8080')
-    .split(',')[0]
-    .trim();
+  const hostRaw = (
+    String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8080').split(',')[0] ?? ''
+  ).trim();
 
   const host = hostRaw || 'localhost:8080';
   const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
@@ -393,11 +385,43 @@ export function createApp(deps?: ServerDeps) {
 
   // --- Health Check ---
   app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      service: 'vibefolio',
-      timestamp: now().toISOString(),
-    });
+    res.json(
+      HealthResponseSchema.parse({
+        status: 'ok',
+        service: 'vibefolio',
+        timestamp: now().toISOString(),
+      })
+    );
+  });
+
+  // --- OpenAPI 3.1 Specification & Interactive Docs ---
+  app.get('/api/openapi.json', (req, res) => {
+    const origin = deriveRequestOrigin(req);
+    const doc = buildOpenApiDocument(origin);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json(doc);
+  });
+
+  app.get('/api/docs', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VibeFolio API — OpenAPI 3.1 Docs</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body style="margin:0;background:#fafaf9">
+    <div id="swagger-ui"></div>
+    <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.onload = function () {
+        SwaggerUIBundle({ url: '/api/openapi.json', dom_id: '#swagger-ui', deepLinking: true });
+      };
+    </script>
+  </body>
+</html>`);
   });
 
   // --- ATProto OAuth Client Metadata (dynamic origin from proxy headers) ---
@@ -640,27 +664,17 @@ export function createApp(deps?: ServerDeps) {
 
   // --- Server-Side Custom Template Sanitizer Endpoint ---
   app.post('/api/templates/validate', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    const body = req.body as { engine?: unknown; sourceCode?: unknown } | undefined;
-    const engine = body?.engine;
-    const sourceCode = body?.sourceCode;
-
-    if (engine !== 'latex' && engine !== 'typst') {
+    const parsed = ValidateTemplateRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
       res.status(400).json({
-        error: 'Invalid engine: expected "latex" or "typst".',
-        code: 'INVALID_ENGINE',
+        error: 'Invalid request body: expected { engine: "latex" | "typst", sourceCode: string }.',
+        code: 'INVALID_PAYLOAD',
+        issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
       });
       return;
     }
 
-    if (typeof sourceCode !== 'string') {
-      res.status(400).json({
-        error: 'Invalid sourceCode: expected a string.',
-        code: 'INVALID_SOURCE',
-      });
-      return;
-    }
-
-    const result = sanitizeTemplateSource(engine, sourceCode);
+    const result = sanitizeTemplateSource(parsed.data.engine, parsed.data.sourceCode);
     res.json({
       safe: result.safe,
       findings: result.findings,
@@ -671,45 +685,28 @@ export function createApp(deps?: ServerDeps) {
   app.post('/api/templates', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const viewer = req.viewer!;
-    const body = req.body as Record<string, unknown> | undefined;
-
-    const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
-    const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    const description = typeof body?.description === 'string' ? body.description.trim().slice(0, 500) : '';
-    const engine = body?.engine;
-    const archetype = typeof body?.archetype === 'string' ? body.archetype : 'classic-single';
-    const sourceCode = typeof body?.sourceCode === 'string' ? body.sourceCode : '';
-    const isPublic = Boolean(body?.isPublic);
-    const requestedForkedFrom =
-      typeof body?.forkedFrom === 'string' && body.forkedFrom.trim()
-        ? body.forkedFrom.trim().slice(0, 128)
-        : undefined;
-
-    const VALID_ARCHETYPES = new Set([
-      'classic-single',
-      'modern-sidebar',
-      'academic-cv',
-      'swiss-grid',
-      'executive-serif',
-      'tech-ats',
-      'compact-dense',
-      'split-header',
-      'timeline-narrative',
-      'cjk-bilingual',
-    ]);
-
-    if (!isSafeDocSegment(templateId) || !name || name.length > 120) {
-      res.status(400).json({ error: 'Invalid templateId or name.', code: 'INVALID_TEMPLATE' });
+    const parsed = SaveCustomTemplateRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid custom template payload.',
+        code: 'INVALID_TEMPLATE',
+        issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`),
+      });
       return;
     }
-    if (engine !== 'latex' && engine !== 'typst') {
-      res.status(400).json({ error: 'Invalid engine.', code: 'INVALID_ENGINE' });
-      return;
-    }
-    if (!VALID_ARCHETYPES.has(archetype)) {
-      res.status(400).json({ error: 'Invalid archetype.', code: 'INVALID_ARCHETYPE' });
-      return;
-    }
+
+    const {
+      templateId,
+      name,
+      description,
+      engine,
+      archetype,
+      sourceCode,
+      defaultTokens,
+      isPublic,
+      forkedFrom,
+      authorName,
+    } = parsed.data;
 
     const sanitizer = sanitizeTemplateSource(engine, sourceCode);
     if (!sanitizer.safe) {
@@ -739,19 +736,16 @@ export function createApp(deps?: ServerDeps) {
     const record: StoredCustomTemplateRecord = {
       templateId,
       ownerId: viewer.uid,
-      authorName: viewer.name || (typeof body?.authorName === 'string' ? body.authorName.slice(0, 120) : 'VibeFolio Member'),
+      authorName: viewer.name || authorName || 'VibeFolio Member',
       name,
       description,
       engine,
       archetype,
       sourceCode: sanitizer.sanitizedSource,
-      defaultTokens:
-        body?.defaultTokens && typeof body.defaultTokens === 'object' && !Array.isArray(body.defaultTokens)
-          ? (body.defaultTokens as Record<string, unknown>)
-          : undefined,
+      defaultTokens,
       isPublic,
       // Lock fork attribution immutably once created
-      forkedFrom: existing ? existing.forkedFrom : requestedForkedFrom,
+      forkedFrom: existing ? existing.forkedFrom : forkedFrom?.trim() || undefined,
       sanitizedAt: timestamp,
       updatedAt: timestamp,
     };

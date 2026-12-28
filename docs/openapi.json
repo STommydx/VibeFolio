@@ -1,0 +1,1982 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "VibeFolio API",
+    "version": "1.0.0",
+    "description": "Typed REST API for VibeFolio — server-enforced field-level resume redaction, authenticated share links, custom template sanitization, and ATProto/Bluesky XRPC bridge. Generated directly from canonical Zod schemas."
+  },
+  "servers": [
+    {
+      "url": "https://vibefolio.cloud.run",
+      "description": "VibeFolio Cloud Run origin"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "FirebaseBearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Firebase Authentication ID token obtained via Google Sign-In."
+      }
+    },
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "service": {
+            "type": "string",
+            "enum": [
+              "vibefolio"
+            ]
+          },
+          "timestamp": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "timestamp"
+        ]
+      },
+      "AtprotoClientMetadata": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "format": "uri"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "client_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "scope": {
+            "type": "string"
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "enum": [
+              "none"
+            ]
+          },
+          "application_type": {
+            "type": "string",
+            "enum": [
+              "web"
+            ]
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "client_name",
+          "client_uri",
+          "redirect_uris",
+          "scope",
+          "grant_types",
+          "response_types",
+          "token_endpoint_auth_method",
+          "application_type",
+          "dpop_bound_access_tokens"
+        ]
+      },
+      "AtprotoLexiconsResponse": {
+        "type": "object",
+        "properties": {
+          "lexicons": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "lexicons"
+        ]
+      },
+      "BlueskyMutualProfile": {
+        "type": "object",
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "handle"
+        ]
+      },
+      "BlueskyMutualsResponse": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "actorDid": {
+            "type": "string"
+          },
+          "followsCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "followersCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mutuals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlueskyMutualProfile"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "actor",
+          "actorDid",
+          "followsCount",
+          "followersCount",
+          "mutuals",
+          "truncated"
+        ]
+      },
+      "SanitizerFinding": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "snippet": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "message"
+        ]
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SanitizerFinding"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "LocaleCode": {
+        "type": "string",
+        "enum": [
+          "en",
+          "zh-Hans",
+          "zh-Hant",
+          "ja",
+          "ko"
+        ]
+      },
+      "PageSize": {
+        "type": "string",
+        "enum": [
+          "letter",
+          "a4"
+        ]
+      },
+      "MarginPreset": {
+        "type": "string",
+        "enum": [
+          "compact",
+          "balanced",
+          "airy"
+        ]
+      },
+      "SectionKey": {
+        "type": "string",
+        "enum": [
+          "basics",
+          "work",
+          "education",
+          "skills",
+          "projects",
+          "publications",
+          "grants",
+          "teaching",
+          "talks",
+          "patents",
+          "service",
+          "advising",
+          "awards",
+          "certificates",
+          "volunteer",
+          "languages",
+          "interests",
+          "references"
+        ]
+      },
+      "DesignTokens": {
+        "type": "object",
+        "properties": {
+          "fontFamily": {
+            "type": "string",
+            "enum": [
+              "inter",
+              "georgia",
+              "source-serif",
+              "jetbrains",
+              "noto-cjk"
+            ]
+          },
+          "headingFont": {
+            "type": "string",
+            "enum": [
+              "inter",
+              "newsreader",
+              "georgia",
+              "jetbrains",
+              "noto-cjk"
+            ]
+          },
+          "accentColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "textColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "pageSize": {
+            "$ref": "#/components/schemas/PageSize"
+          },
+          "marginPreset": {
+            "$ref": "#/components/schemas/MarginPreset"
+          },
+          "fontSizePt": {
+            "type": "number",
+            "minimum": 7,
+            "maximum": 16
+          },
+          "lineHeight": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 2.2
+          },
+          "sectionSpacingPt": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 32
+          },
+          "sectionOrder": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionKey"
+            }
+          },
+          "showIcons": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fontFamily",
+          "headingFont",
+          "accentColor",
+          "textColor",
+          "pageSize",
+          "marginPreset",
+          "fontSizePt",
+          "lineHeight",
+          "sectionSpacingPt",
+          "sectionOrder",
+          "showIcons"
+        ]
+      },
+      "LocationInfo": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "postalCode": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "countryCode": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          }
+        }
+      },
+      "SocialLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "network",
+          "username",
+          "url"
+        ]
+      },
+      "BasicsSection": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "nativeName": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "pronouns": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationInfo"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialLink"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "email",
+          "summary",
+          "location",
+          "profiles"
+        ]
+      },
+      "WorkItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "company": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compensation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "company",
+          "position",
+          "startDate",
+          "highlights"
+        ]
+      },
+      "EducationItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "institution": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "studyType": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "score": {
+            "type": "string"
+          },
+          "thesis": {
+            "type": "string"
+          },
+          "advisor": {
+            "type": "string"
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "honors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "institution",
+          "area",
+          "studyType",
+          "startDate"
+        ]
+      },
+      "SkillGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "keywords"
+        ]
+      },
+      "ProjectItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "entity": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "highlights",
+          "keywords"
+        ]
+      },
+      "PublicationItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "venue": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "doi": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "bibtex": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "journal",
+              "conference",
+              "preprint",
+              "book",
+              "workshop"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "equalContribution": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "authors",
+          "venue",
+          "date",
+          "type"
+        ]
+      },
+      "GrantItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "funder": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "grantNumber": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "funder",
+          "role",
+          "startDate"
+        ]
+      },
+      "TeachingItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "course": {
+            "type": "string"
+          },
+          "institution": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "term": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "course",
+          "institution",
+          "role",
+          "term"
+        ]
+      },
+      "TalkItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "keynote",
+              "invited",
+              "seminar",
+              "panel"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "event",
+          "date",
+          "type"
+        ]
+      },
+      "PatentItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "patentNumber": {
+            "type": "string"
+          },
+          "inventors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "filingDate": {
+            "type": "string"
+          },
+          "issueDate": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "pending",
+              "published"
+            ]
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "patentNumber",
+          "inventors",
+          "status"
+        ]
+      },
+      "ServiceItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "venue": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "pc",
+              "reviewer",
+              "editor",
+              "organizer",
+              "committee"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "organization",
+          "startDate",
+          "type"
+        ]
+      },
+      "AdvisingItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "studentName": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "Postdoc",
+              "PhD",
+              "MS",
+              "BS"
+            ]
+          },
+          "institution": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "thesisTitle": {
+            "type": "string"
+          },
+          "currentPlacement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "studentName",
+          "level",
+          "institution",
+          "startDate"
+        ]
+      },
+      "AwardItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "awarder": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "date",
+          "awarder"
+        ]
+      },
+      "CertificateItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "date",
+          "issuer"
+        ]
+      },
+      "VolunteerItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "organization": {
+            "type": "string"
+          },
+          "position": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "organization",
+          "position",
+          "startDate",
+          "highlights"
+        ]
+      },
+      "LanguageItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "fluency": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "language",
+          "fluency"
+        ]
+      },
+      "InterestItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "keywords"
+        ]
+      },
+      "ReferenceItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "affiliation": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reference"
+        ]
+      },
+      "CareerProfile": {
+        "type": "object",
+        "properties": {
+          "basics": {
+            "$ref": "#/components/schemas/BasicsSection"
+          },
+          "work": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItem"
+            }
+          },
+          "education": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EducationItem"
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillGroup"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectItem"
+            }
+          },
+          "publications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationItem"
+            }
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantItem"
+            }
+          },
+          "teaching": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeachingItem"
+            }
+          },
+          "talks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TalkItem"
+            }
+          },
+          "patents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatentItem"
+            }
+          },
+          "service": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceItem"
+            }
+          },
+          "advising": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdvisingItem"
+            }
+          },
+          "awards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AwardItem"
+            }
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateItem"
+            }
+          },
+          "volunteer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolunteerItem"
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LanguageItem"
+            }
+          },
+          "interests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InterestItem"
+            }
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceItem"
+            }
+          }
+        },
+        "required": [
+          "basics",
+          "work",
+          "education",
+          "skills",
+          "projects",
+          "publications",
+          "grants",
+          "teaching",
+          "talks",
+          "patents",
+          "service",
+          "advising",
+          "awards",
+          "certificates",
+          "volunteer",
+          "languages",
+          "interests",
+          "references"
+        ]
+      },
+      "RedactionSummary": {
+        "type": "object",
+        "properties": {
+          "hiddenSections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionKey"
+            }
+          },
+          "hiddenItemCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "redactedFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "anonymized": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hiddenSections",
+          "hiddenItemCount",
+          "redactedFields",
+          "anonymized"
+        ]
+      },
+      "RedactedShareResponse": {
+        "type": "object",
+        "properties": {
+          "shareId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "ownerDisplayName": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "designTokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "blindReview": {
+            "type": "boolean"
+          },
+          "maskOrganizations": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/CareerProfile"
+          },
+          "redactionSummary": {
+            "$ref": "#/components/schemas/RedactionSummary"
+          }
+        },
+        "required": [
+          "shareId",
+          "ownerId",
+          "ownerDisplayName",
+          "label",
+          "templateId",
+          "locale",
+          "designTokens",
+          "blindReview",
+          "maskOrganizations",
+          "expiresAt",
+          "profile",
+          "redactionSummary"
+        ]
+      },
+      "AudienceLevel": {
+        "type": "string",
+        "enum": [
+          "public",
+          "followers",
+          "mutuals",
+          "circles",
+          "private"
+        ]
+      },
+      "RedactedUserProfileResponse": {
+        "type": "object",
+        "properties": {
+          "ownerId": {
+            "type": "string"
+          },
+          "ownerDisplayName": {
+            "type": "string"
+          },
+          "branchId": {
+            "type": "string"
+          },
+          "branchName": {
+            "type": "string"
+          },
+          "templateId": {
+            "type": "string"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode"
+          },
+          "designTokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "viewerRelationship": {
+            "type": "object",
+            "properties": {
+              "isOwner": {
+                "type": "boolean"
+              },
+              "level": {
+                "$ref": "#/components/schemas/AudienceLevel"
+              },
+              "circleIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "isOwner",
+              "level",
+              "circleIds"
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/CareerProfile"
+          },
+          "redactionSummary": {
+            "$ref": "#/components/schemas/RedactionSummary"
+          }
+        },
+        "required": [
+          "ownerId",
+          "ownerDisplayName",
+          "branchId",
+          "branchName",
+          "templateId",
+          "locale",
+          "designTokens",
+          "viewerRelationship",
+          "profile",
+          "redactionSummary"
+        ]
+      },
+      "ValidateTemplateResponse": {
+        "type": "object",
+        "properties": {
+          "safe": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SanitizerFinding"
+            }
+          }
+        },
+        "required": [
+          "safe",
+          "findings"
+        ]
+      },
+      "CompileEngine": {
+        "type": "string",
+        "enum": [
+          "typst",
+          "latex"
+        ]
+      },
+      "ValidateTemplateRequest": {
+        "type": "object",
+        "properties": {
+          "engine": {
+            "$ref": "#/components/schemas/CompileEngine"
+          },
+          "sourceCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "sourceCode"
+        ]
+      },
+      "StoredCustomTemplateRecord": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/CompileEngine"
+          },
+          "archetype": {
+            "type": "string"
+          },
+          "sourceCode": {
+            "type": "string"
+          },
+          "defaultTokens": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "isPublic": {
+            "type": "boolean"
+          },
+          "forkedFrom": {
+            "type": "string"
+          },
+          "sanitizedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "templateId",
+          "ownerId",
+          "authorName",
+          "name",
+          "description",
+          "engine",
+          "archetype",
+          "sourceCode",
+          "isPublic",
+          "sanitizedAt",
+          "updatedAt"
+        ]
+      },
+      "SaveCustomTemplateResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "template": {
+            "$ref": "#/components/schemas/StoredCustomTemplateRecord"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SanitizerFinding"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "template",
+          "findings"
+        ]
+      },
+      "TemplateArchetype": {
+        "type": "string",
+        "enum": [
+          "classic-single",
+          "modern-sidebar",
+          "academic-cv",
+          "swiss-grid",
+          "executive-serif",
+          "tech-ats",
+          "compact-dense",
+          "split-header",
+          "timeline-narrative",
+          "cjk-bilingual"
+        ],
+        "default": "classic-single"
+      },
+      "SaveCustomTemplateRequest": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9._-]+$"
+          },
+          "authorName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "default": ""
+          },
+          "engine": {
+            "$ref": "#/components/schemas/CompileEngine"
+          },
+          "archetype": {
+            "$ref": "#/components/schemas/TemplateArchetype"
+          },
+          "sourceCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          },
+          "defaultTokens": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "isPublic": {
+            "type": "boolean",
+            "default": false
+          },
+          "forkedFrom": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "templateId",
+          "name",
+          "engine",
+          "sourceCode"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Service health check",
+        "tags": [
+          "System"
+        ],
+        "responses": {
+          "200": {
+            "description": "Service is healthy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "summary": "OpenAPI 3.1 specification generated directly from Zod schemas",
+        "tags": [
+          "System"
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1.0 JSON document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/client-metadata.json": {
+      "get": {
+        "summary": "AT Protocol OAuth client metadata (DPoP bound)",
+        "tags": [
+          "ATProto"
+        ],
+        "responses": {
+          "200": {
+            "description": "ATProto OAuth client metadata JSON dynamically bound to the request origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtprotoClientMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/atproto/lexicons": {
+      "get": {
+        "summary": "Custom VibeFolio ATProto Lexicon schemas",
+        "tags": [
+          "ATProto"
+        ],
+        "responses": {
+          "200": {
+            "description": "Lexicon JSON definitions for app.vibefolio.profile and app.vibefolio.template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtprotoLexiconsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/atproto/mutuals/{actor}": {
+      "get": {
+        "summary": "Fetch Bluesky mutuals via direct AppView XRPC",
+        "tags": [
+          "ATProto"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "required": true,
+            "name": "actor",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computed mutuals for the requested Bluesky handle or DID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlueskyMutualsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid actor handle or DID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Firebase ID token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shares/{shareId}": {
+      "get": {
+        "summary": "Resolve a protected share link with server-side field redaction & blind review",
+        "description": "Requires verified Google Sign-In. Enforces revocation, expiration, audience tier, sharing circles, field-level redaction, and optional blind-review anonymization, then upserts a server-owned ShareViewerGrant for live comments.",
+        "tags": [
+          "Sharing"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "shareId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-redacted resume share response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedShareResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required (Google Sign-In mandatory for viewing shares).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Share link revoked or viewer outside allowed audience/circle.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Share link or target branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Share link expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{targetUid}/{branchId}": {
+      "get": {
+        "summary": "Fetch a user profile branch redacted for the authenticated viewer relationship",
+        "tags": [
+          "Profiles"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "targetUid",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9._-]+$"
+            },
+            "required": true,
+            "name": "branchId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-redacted profile branch for the viewer audience tier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedUserProfileResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Target branch not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates/validate": {
+      "post": {
+        "summary": "Validate custom LaTeX or Typst template source against security sanitizer",
+        "tags": [
+          "Templates"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateTemplateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sanitizer analysis result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateTemplateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/templates": {
+      "post": {
+        "summary": "Sanitize and save a custom Typst or LaTeX template server-side",
+        "tags": [
+          "Templates"
+        ],
+        "security": [
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCustomTemplateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sanitized template persisted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveCustomTemplateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload or template blocked by security sanitizer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Attempted to overwrite another user template.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

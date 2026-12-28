@@ -193,7 +193,11 @@ export const TYPST_TEMPLATE_MAP: ReadonlyMap<string, TemplateDefinition> = new M
 );
 
 export function getTypstTemplate(templateId: string): TemplateDefinition {
-  return TYPST_TEMPLATE_MAP.get(templateId) ?? TYPST_TEMPLATES[0];
+  const template = TYPST_TEMPLATE_MAP.get(templateId) ?? TYPST_TEMPLATES[0];
+  if (!template) {
+    throw new Error(`No Typst templates registered (requested "${templateId}").`);
+  }
+  return template;
 }
 
 // ---------------------------------------------------------------------------

@@ -50,6 +50,7 @@ function assertBalancedEnvironments(source: string, label: string): void {
 
   while ((match = regex.exec(stripped)) !== null) {
     const [, kind, env] = match;
+    if (!env) continue;
     if (kind === 'begin') {
       stack.push(env);
     } else {

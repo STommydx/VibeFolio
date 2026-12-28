@@ -265,7 +265,7 @@ function texLink(url: string | undefined | null, label?: string): string {
 /** Validate and strip leading # from a hex color, returning uppercase 6-char hex. */
 function normalizeHexColor(hex: string | undefined, fallback: string): string {
   const m = String(hex ?? '').trim().match(/^#?([0-9a-fA-F]{6})$/);
-  return (m ? m[1] : fallback).toUpperCase();
+  return (m?.[1] ?? fallback).toUpperCase();
 }
 
 /** Compute a soft light tint (92% white mix) for a hex color for LaTeX \definecolor. */
@@ -1590,7 +1590,7 @@ function renderCustomLatexSource(
   }
 
   return customSource.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (_match, key: string) => {
-    return key in replacements ? replacements[key] : '';
+    return Object.prototype.hasOwnProperty.call(replacements, key) ? (replacements[key] ?? '') : '';
   });
 }
 

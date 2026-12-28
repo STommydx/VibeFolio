@@ -25,6 +25,7 @@ import {
   type VolunteerItem,
   type WorkItem,
 } from '../types/career';
+import { CareerProfileSchema, TailoringProposalSchema } from '../schemas/career';
 import { verifyTailoringGrounding } from './grounding';
 import { callByokLlm, extractJsonFromLlm, type CallByokLlmOptions } from './providers';
 
@@ -560,7 +561,7 @@ export async function parseResumeWithAI(
 
   const parsed = asRecord(extractJsonFromLlm(rawResponse));
   const rawProfile = parsed.profile ?? parsed;
-  const profile = normalizeCareerProfile(rawProfile);
+  const profile = CareerProfileSchema.parse(normalizeCareerProfile(rawProfile));
   const warnings = asStringArray(parsed.warnings);
 
   if (!profile.basics.name) {
@@ -677,8 +678,8 @@ export async function tailorResumeToJobDescription(
     missingQualifications: asStringArray(parsed.missingQualifications),
   };
 
-  // Always enforce deterministic client-side grounding verification before returning
-  return verifyTailoringGrounding(masterProfile, unverifiedProposal);
+  // Always enforce deterministic client-side grounding verification & Zod schema contract
+  return TailoringProposalSchema.parse(verifyTailoringGrounding(masterProfile, unverifiedProposal));
 }
 
 /**

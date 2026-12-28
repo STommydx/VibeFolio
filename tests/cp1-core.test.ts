@@ -33,10 +33,10 @@ describe('CP1: Data Model, Importers & Git-Like Versioning', () => {
 }`;
     const parsed = parseBibtex(sampleBib);
     expect(parsed).toHaveLength(1);
-    expect(parsed[0].title).toBe('Adaptive Edge Consensus');
-    expect(parsed[0].authors).toEqual(['Linnea Chen', 'Kenji Takahashi']);
-    expect(parsed[0].venue).toBe('ACM SOSP');
-    expect(parsed[0].type).toBe('conference');
+    expect(parsed[0]?.title).toBe('Adaptive Edge Consensus');
+    expect(parsed[0]?.authors).toEqual(['Linnea Chen', 'Kenji Takahashi']);
+    expect(parsed[0]?.venue).toBe('ACM SOSP');
+    expect(parsed[0]?.type).toBe('conference');
 
     const exported = exportPublicationsToBibtex(parsed);
     expect(exported).toContain('@inproceedings{chen2024consensus');
@@ -54,6 +54,7 @@ describe('CP1: Data Model, Importers & Git-Like Versioning', () => {
   it('supports Git-like branch forking, commit snapshots, visual diffs, and selective pull from main', () => {
     const { branches } = createInitialStudioState('user-1');
     const main = branches[0];
+    if (!main) throw new Error('Expected initial main branch');
     const ancestor = JSON.parse(JSON.stringify(main.data));
 
     // Fork a new branch
@@ -62,7 +63,9 @@ describe('CP1: Data Model, Importers & Git-Like Versioning', () => {
     expect(tailored.parentBranchId).toBe('main');
 
     // Tailor one highlight on the branch
-    tailored.data.work[0].position = 'Principal Systems Architect';
+    const tailoredWork0 = tailored.data.work[0];
+    if (!tailoredWork0) throw new Error('Expected work item on tailored branch');
+    tailoredWork0.position = 'Principal Systems Architect';
 
     // Update main with a new project and an updated job
     const updatedMain = JSON.parse(JSON.stringify(main));
@@ -92,7 +95,7 @@ describe('CP1: Data Model, Importers & Git-Like Versioning', () => {
       { section: 'projects', itemId: 'proj-new-in-main' },
     ]);
     expect(pulled.projects.some((p) => p.id === 'proj-new-in-main')).toBe(true);
-    expect(pulled.work[0].position).toBe('Principal Systems Architect');
+    expect(pulled.work[0]?.position).toBe('Principal Systems Architect');
 
     // Commit snapshot
     const { branch: committed, commit } = createCommitSnapshot(

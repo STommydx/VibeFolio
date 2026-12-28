@@ -329,7 +329,7 @@ function extractMetrics(text: string): ExtractedMetric[] {
   for (const m of text.matchAll(
     /(?:\$|USD\s?|EUR\s?|GBP\s?)\s?(\d[\d,]*(?:\.\d+)?)\s?(k|m|b|million|billion|thousand)?\+?\b/gi
   )) {
-    if (m.index === undefined) continue;
+    if (m.index === undefined || m[1] === undefined) continue;
     mark(m.index, m.index + m[0].length, {
       raw: m[0].trim(),
       kind: 'currency',
@@ -339,7 +339,7 @@ function extractMetrics(text: string): ExtractedMetric[] {
 
   // 2. Percentages: 68%, 99.995%, 41 percent
   for (const m of text.matchAll(/(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s?(?:%|percent\b)/gi)) {
-    if (m.index === undefined) continue;
+    if (m.index === undefined || m[1] === undefined) continue;
     mark(m.index, m.index + m[0].length, {
       raw: m[0].trim(),
       kind: 'percent',
@@ -349,7 +349,7 @@ function extractMetrics(text: string): ExtractedMetric[] {
 
   // 3. Ratios / scores: 4.9/5.0, 3.98/4.00
   for (const m of text.matchAll(/(?<![A-Za-z0-9./])(\d+(?:\.\d+)?)\s?\/\s?(\d+(?:\.\d+)?)(?![A-Za-z0-9./])/g)) {
-    if (m.index === undefined) continue;
+    if (m.index === undefined || m[1] === undefined || m[2] === undefined) continue;
     mark(m.index, m.index + m[0].length, {
       raw: m[0].trim(),
       kind: 'ratio',
@@ -360,7 +360,7 @@ function extractMetrics(text: string): ExtractedMetric[] {
 
   // 4. Multipliers: 10x, 3.5x, 5-fold
   for (const m of text.matchAll(/(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s?(?:x\b|-?fold\b)/gi)) {
-    if (m.index === undefined) continue;
+    if (m.index === undefined || m[1] === undefined) continue;
     mark(m.index, m.index + m[0].length, {
       raw: m[0].trim(),
       kind: 'multiplier',
@@ -372,7 +372,7 @@ function extractMetrics(text: string): ExtractedMetric[] {
   for (const m of text.matchAll(
     /(?<![A-Za-z0-9.])(\d[\d,]*(?:\.\d+)?)\s?(k|m|b|million|billion|thousand)?\+?\s?(?:(?:senior|junior|staff|principal|production|internal|external|graduate|undergraduate|active|daily|monthly|annual|global|major|enterprise|concurrent|distributed|academic)\s+)?(tb\/day|gb\/s|mb\/s|ops\/sec|req\/s|race conditions?|microservices?|seconds|minutes|hours|months|years?|weeks?|days?|mins?|hrs?|yrs?|sec|ms|µs|us|ns|qps|rps|tps|kb|mb|gb|tb|pb|engineers?|developers?|analysts?|users?|customers?|clients?|students?|continents?|regions?|countries|services?|teams?|launches?|stars?|papers?|workshops?|clinics?|labs?|semesters?|patents?|grants?)?\b/gi
   )) {
-    if (m.index === undefined) continue;
+    if (m.index === undefined || m[1] === undefined) continue;
     const raw = m[0].trim();
     const numStr = m[1];
     const scale = m[2];

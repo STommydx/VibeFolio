@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -29,7 +29,6 @@ import {
   type MarginPreset,
   type PageSize,
   type SanitizerFinding,
-  type SectionKey,
   type TemplateArchetype,
   type TemplateDefinition,
 } from '../../types/career';
@@ -440,9 +439,10 @@ export function TemplateStudioPanel({
 
   function moveSection(index: number, delta: -1 | 1) {
     const target = index + delta;
-    if (target < 0 || target >= orderedSections.length) return;
+    if (index < 0 || index >= orderedSections.length || target < 0 || target >= orderedSections.length) return;
     const next = [...orderedSections];
     const [moved] = next.splice(index, 1);
+    if (!moved) return;
     next.splice(target, 0, moved);
     updateToken('sectionOrder', next);
   }

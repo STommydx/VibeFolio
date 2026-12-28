@@ -26,7 +26,12 @@ export function findTemplateById(
   const custom = customTemplates.find((t) => t.id === templateId);
   if (custom) return custom;
   const builtin = ALL_PREDEFINED_TEMPLATES.find((t) => t.id === templateId);
-  return builtin ?? TYPST_TEMPLATES[0];
+  if (builtin) return builtin;
+  const fallback = TYPST_TEMPLATES[0];
+  if (!fallback) {
+    throw new Error(`No predefined templates registered (requested "${templateId}").`);
+  }
+  return fallback;
 }
 
 export function renderAnyTemplateSource(

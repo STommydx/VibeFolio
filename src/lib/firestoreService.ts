@@ -25,6 +25,14 @@ import type {
   SharingCircle,
   TemplateDefinition,
 } from '../types/career';
+import {
+  RedactedShareResponseSchema,
+} from '../schemas/career';
+import {
+  BlueskyMutualsResponseSchema,
+  RedactedUserProfileResponseSchema,
+  ValidateTemplateResponseSchema,
+} from '../schemas/openapi';
 
 function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
@@ -46,7 +54,10 @@ export async function upsertPublicProfile(user: User, extra?: Partial<PublicProf
   const now = new Date().toISOString();
   const handle =
     extra?.handle ||
-    (user.email ? user.email.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '') : user.uid.slice(0, 12));
+    (user.email
+      ? (user.email.split('@')[0] ?? '').replace(/[^a-zA-Z0-9._-]/g, '')
+      : user.uid.slice(0, 12)) ||
+    user.uid.slice(0, 12);
   const payload = stripUndefined({
     uid: user.uid,
     displayName: extra?.displayName || user.displayName || 'VibeFolio Member',
@@ -209,7 +220,7 @@ export async function fetchRedactedShare(shareId: string): Promise<RedactedShare
   if (!res.ok) {
     throw new Error(body.error || `Failed to load share link (${res.status})`);
   }
-  return body as RedactedShareResponse;
+  return RedactedShareResponseSchema.parse(body);
 }
 
 export async function fetchRedactedUserProfile(
@@ -225,7 +236,21 @@ export async function fetchRedactedUserProfile(
   if (!res.ok) {
     throw new Error(body.error || `Failed to load user profile (${res.status})`);
   }
-  return body as RedactedShareResponse;
+  const parsed = RedactedUserProfileResponseSchema.parse(body);
+  return {
+    shareId: `profile:${parsed.ownerId}:${parsed.branchId}`,
+    ownerId: parsed.ownerId,
+    ownerDisplayName: parsed.ownerDisplayName,
+    label: parsed.branchName,
+    templateId: parsed.templateId,
+    locale: parsed.locale,
+    designTokens: parsed.designTokens,
+    blindReview: false,
+    maskOrganizations: false,
+    expiresAt: '',
+    profile: parsed.profile,
+    redactionSummary: parsed.redactionSummary,
+  };
 }
 
 export async function validateTemplateServerSide(
@@ -242,7 +267,7 @@ export async function validateTemplateServerSide(
   if (!res.ok) {
     throw new Error(body.error || `Template validation failed (${res.status})`);
   }
-  return body as { safe: boolean; findings: SanitizerFinding[] };
+  return ValidateTemplateResponseSchema.parse(body);
 }
 
 // --- Live Review Comments (Firestore real-time sync gated by ShareViewerGrant or ShareLink owner) ---
@@ -421,7 +446,13 @@ export async function fetchBlueskyMutualsViaApi(actor: string): Promise<{
   if (!res.ok) {
     throw new Error(body.error || `Failed to fetch Bluesky mutuals (${res.status})`);
   }
-  return body;
+  const parsed = BlueskyMutualsResponseSchema.parse(body);
+  return {
+    actor: parsed.actor,
+    mutuals: parsed.mutuals,
+    followCount: parsed.followsCount,
+    followerCount: parsed.followersCount,
+  };
 }
 
 export async function fetchAtprotoClientMetadata(): Promise<Record<string, unknown>> {

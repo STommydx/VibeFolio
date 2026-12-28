@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -122,12 +122,19 @@ export function SocialAtprotoPanel({
   const [publishingPds, setPublishingPds] = useState(false);
   const [pdsReceipt, setPdsReceipt] = useState<{ uri: string; cid: string } | null>(null);
 
+  const metadataLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (myPublicCard) {
-      if (!linkHandle && myPublicCard.atprotoHandle) setLinkHandle(myPublicCard.atprotoHandle);
-      if (!linkDid && myPublicCard.atprotoDid) setLinkDid(myPublicCard.atprotoDid);
-      if (!bskyActorInput && myPublicCard.atprotoHandle) setBskyActorInput(myPublicCard.atprotoHandle);
-      if (!pdsDid && myPublicCard.atprotoDid) setPdsDid(myPublicCard.atprotoDid);
+    if (!myPublicCard) return;
+    if (myPublicCard.atprotoHandle) {
+      const handle = myPublicCard.atprotoHandle;
+      setLinkHandle((prev) => prev || handle);
+      setBskyActorInput((prev) => prev || handle);
+    }
+    if (myPublicCard.atprotoDid) {
+      const did = myPublicCard.atprotoDid;
+      setLinkDid((prev) => prev || did);
+      setPdsDid((prev) => prev || did);
     }
   }, [myPublicCard]);
 
@@ -142,13 +149,8 @@ export function SocialAtprotoPanel({
     }
   }, [lexiconType, selectedCustomTemplateId, customTemplates]);
 
-  // Load /client-metadata.json when ATProto tab is opened
-  useEffect(() => {
-    if (tab !== 'atproto' || clientMetadata || metadataLoading) return;
-    void loadClientMetadata();
-  }, [tab]);
-
-  async function loadClientMetadata() {
+  const loadClientMetadata = useCallback(async () => {
+    metadataLoadedRef.current = true;
     setMetadataLoading(true);
     setMetadataError(null);
     try {
@@ -159,7 +161,13 @@ export function SocialAtprotoPanel({
     } finally {
       setMetadataLoading(false);
     }
-  }
+  }, []);
+
+  // Load /client-metadata.json when ATProto tab is opened
+  useEffect(() => {
+    if (tab !== 'atproto' || metadataLoadedRef.current) return;
+    void loadClientMetadata();
+  }, [tab, loadClientMetadata]);
 
   // Follow sets
   const followingSet = useMemo(() => new Set(myFollows.map((e) => e.targetUid)), [myFollows]);

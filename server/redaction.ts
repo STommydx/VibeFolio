@@ -292,7 +292,7 @@ function extractCandidateNameVariants(name: string | undefined, nativeName: stri
 
     // Handle bilingual parenthetical names such as "陳思涵 (Linnea Chen)"
     const parenMatch = noHonorific.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
-    if (parenMatch) {
+    if (parenMatch && parenMatch[1] !== undefined && parenMatch[2] !== undefined) {
       const outer = parenMatch[1].trim().replace(HONORIFIC_PREFIX_RE, '').trim();
       const inner = parenMatch[2].trim().replace(HONORIFIC_PREFIX_RE, '').trim();
       if (outer) variants.add(outer);
@@ -302,8 +302,16 @@ function extractCandidateNameVariants(name: string | undefined, nativeName: stri
     // Add "Last, First" inverted form for multi-word Latin names
     for (const candidate of Array.from(variants)) {
       const words = candidate.split(/\s+/).filter(Boolean);
-      if (words.length === 2 && /^[A-Za-z'-]+$/.test(words[0]) && /^[A-Za-z'-]+$/.test(words[1])) {
-        variants.add(`${words[1]}, ${words[0]}`);
+      const firstWord = words[0];
+      const secondWord = words[1];
+      if (
+        words.length === 2 &&
+        firstWord !== undefined &&
+        secondWord !== undefined &&
+        /^[A-Za-z'-]+$/.test(firstWord) &&
+        /^[A-Za-z'-]+$/.test(secondWord)
+      ) {
+        variants.add(`${secondWord}, ${firstWord}`);
       }
     }
   };
@@ -327,7 +335,7 @@ function splitParentheticalAliases(raw: string): string[] {
   const trimmed = raw.trim();
   const out = [trimmed];
   const m = trimmed.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
-  if (m) {
+  if (m && m[1] !== undefined && m[2] !== undefined) {
     const outer = m[1].trim();
     const inner = m[2].trim();
     if (outer.length >= 3) out.push(outer);

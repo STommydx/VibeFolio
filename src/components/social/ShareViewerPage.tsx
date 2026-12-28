@@ -301,8 +301,9 @@ export function ShareViewerPage({
   }, [shareData]);
 
   useEffect(() => {
-    if (visibleSections.length > 0 && !visibleSections.includes(anchorSection)) {
-      setAnchorSection(visibleSections[0]);
+    const firstVisible = visibleSections[0];
+    if (firstVisible && !visibleSections.includes(anchorSection)) {
+      setAnchorSection(firstVisible);
       setAnchorItemId('');
     }
   }, [visibleSections, anchorSection]);

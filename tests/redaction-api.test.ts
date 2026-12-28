@@ -41,6 +41,9 @@ function makeCanaryProfile(): CareerProfile {
   clone.basics.pronouns = 'SECRET_PRONOUNS_XYZ';
   clone.basics.location.address = 'SECRET_ADDR_777 Market St';
   clone.basics.location.postalCode = 'SECRET_POSTAL_666';
+  if (!clone.education[0] || !clone.work[0] || !clone.work[1] || !clone.references[0]) {
+    throw new Error('Expected sample profile to contain education, work, and references');
+  }
   clone.education[0].score = 'SECRET_GPA_555';
   clone.work[0].compensation = 'SECRET_COMP_888';
   clone.work[1].compensation = 'SECRET_COMP_889';
@@ -166,7 +169,7 @@ describe('Field-Level Visibility & Redaction Engine', () => {
 
     expect(result.profile.basics.email).toBe('SECRET_EMAIL_444@private.example');
     expect(result.profile.basics.photoUrl).toBe('https://cdn.example.com/SECRET_PHOTO_111.jpg');
-    expect(result.profile.education[0].score).toBe('SECRET_GPA_555');
+    expect(result.profile.education[0]?.score).toBe('SECRET_GPA_555');
     expect(result.profile.service.length).toBeGreaterThan(0);
     expect(result.profile.talks.some((t) => t.id === 'talk-hk')).toBe(true);
 
@@ -225,7 +228,7 @@ describe('Field-Level Visibility & Redaction Engine', () => {
       isOwner: true,
       viewerLevel: 'private',
     });
-    expect(ownerView.profile.work[0].compensation).toBe('SECRET_COMP_888');
+    expect(ownerView.profile.work[0]?.compensation).toBe('SECRET_COMP_888');
     expect(ownerView.profile.basics.phone).toBe('+1-555-SECRET-999');
     expect(ownerView.profile.references.length).toBe(1);
     expect(ownerView.redactionSummary.hiddenSections).toEqual([]);
@@ -260,13 +263,13 @@ describe('Blind-Review Anonymization Engine', () => {
     }
 
     // Publications & patents replace self-name with [Candidate], keeping co-authors
-    expect(profile.publications[0].authors).toEqual([
+    expect(profile.publications[0]?.authors).toEqual([
       '[Candidate]',
       'Kenji Takahashi',
       'Elena Rostova',
     ]);
-    expect(profile.publications[1].authors).toEqual(['[Candidate]', 'Marcus Vance']);
-    expect(profile.patents[0].inventors).toEqual(['[Candidate]', 'Kenji Takahashi']);
+    expect(profile.publications[1]?.authors).toEqual(['[Candidate]', 'Marcus Vance']);
+    expect(profile.patents[0]?.inventors).toEqual(['[Candidate]', 'Kenji Takahashi']);
 
     // Zero leaks across serialized output
     for (const forbidden of [
@@ -298,17 +301,17 @@ describe('Blind-Review Anonymization Engine', () => {
     const { profile } = applyBlindReview(raw, true);
     const serialized = JSON.stringify(profile);
 
-    expect(profile.work[0].company).toBe('[Organization A]');
-    expect(profile.work[1].company).toBe('[Organization B]');
-    expect(profile.work[2].company).toBe('[Organization C]');
-    expect(profile.work[0].url).toBeUndefined();
-    expect(profile.work[1].url).toBeUndefined();
+    expect(profile.work[0]?.company).toBe('[Organization A]');
+    expect(profile.work[1]?.company).toBe('[Organization B]');
+    expect(profile.work[2]?.company).toBe('[Organization C]');
+    expect(profile.work[0]?.url).toBeUndefined();
+    expect(profile.work[1]?.url).toBeUndefined();
 
     // Stanford University maps to [Institution 1] consistently across education, teaching, and advising
-    expect(profile.education[0].institution).toBe('[Institution 1]');
-    expect(profile.education[1].institution).toBe('[Institution 2]');
-    expect(profile.teaching[0].institution).toContain('[Institution 1]');
-    expect(profile.advising[0].institution).toBe('[Institution 1]');
+    expect(profile.education[0]?.institution).toBe('[Institution 1]');
+    expect(profile.education[1]?.institution).toBe('[Institution 2]');
+    expect(profile.teaching[0]?.institution).toContain('[Institution 1]');
+    expect(profile.advising[0]?.institution).toBe('[Institution 1]');
 
     // Zero leaks of real company or university names (Latin or CJK) anywhere
     for (const org of [
@@ -778,8 +781,8 @@ describe('Cloud Run Express API Endpoints', () => {
     expect(payload.maskOrganizations).toBe(true);
     expect(payload.ownerDisplayName).toBe('[Candidate]');
     expect(payload.profile.basics.name).toBe('[Candidate]');
-    expect(payload.profile.work[0].company).toBe('[Organization A]');
-    expect(payload.profile.education[0].institution).toBe('[Institution 1]');
+    expect(payload.profile.work[0]?.company).toBe('[Organization A]');
+    expect(payload.profile.education[0]?.institution).toBe('[Institution 1]');
     expect(payload.redactionSummary.anonymized).toBe(true);
 
     for (const forbidden of [
@@ -832,8 +835,8 @@ describe('Cloud Run Express API Endpoints', () => {
     };
     expect(followerBody.viewerRelationship.level).toBe('followers');
     expect(followerBody.profile.basics.email).toBe('SECRET_EMAIL_444@private.example');
-    expect(followerBody.profile.education[0].score).toBeUndefined();
-    expect(followerBody.profile.work[0].compensation).toBeUndefined();
+    expect(followerBody.profile.education[0]?.score).toBeUndefined();
+    expect(followerBody.profile.work[0]?.compensation).toBeUndefined();
 
     const mutualRes = await fetch(`${baseUrl}/api/profiles/${ownerId}/main`, {
       headers: { Authorization: 'Bearer tok-mutual' },
@@ -844,8 +847,8 @@ describe('Cloud Run Express API Endpoints', () => {
       profile: CareerProfile;
     };
     expect(mutualBody.viewerRelationship.level).toBe('mutuals');
-    expect(mutualBody.profile.education[0].score).toBe('SECRET_GPA_555');
-    expect(mutualBody.profile.work[0].compensation).toBeUndefined();
+    expect(mutualBody.profile.education[0]?.score).toBe('SECRET_GPA_555');
+    expect(mutualBody.profile.work[0]?.compensation).toBeUndefined();
 
     const ownerRes = await fetch(`${baseUrl}/api/profiles/${ownerId}/main`, {
       headers: { Authorization: 'Bearer tok-owner' },
@@ -856,7 +859,7 @@ describe('Cloud Run Express API Endpoints', () => {
       profile: CareerProfile;
     };
     expect(ownerBody.viewerRelationship.isOwner).toBe(true);
-    expect(ownerBody.profile.work[0].compensation).toBe('SECRET_COMP_888');
+    expect(ownerBody.profile.work[0]?.compensation).toBe('SECRET_COMP_888');
     expect(ownerBody.profile.references.length).toBe(1);
   });
 
@@ -911,7 +914,7 @@ describe('Cloud Run Express API Endpoints', () => {
     expect(okRes.status).toBe(200);
     const body = (await okRes.json()) as { mutuals: Array<{ handle: string }> };
     expect(body.mutuals).toHaveLength(1);
-    expect(body.mutuals[0].handle).toBe('friend.bsky.social');
+    expect(body.mutuals[0]?.handle).toBe('friend.bsky.social');
 
     const badRes = await fetch(`${baseUrl}/api/atproto/mutuals/bad!actor`, {
       headers: { Authorization: 'Bearer tok-owner' },

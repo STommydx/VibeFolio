@@ -1,4 +1,4 @@
-import http from 'node:http';
+import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -113,6 +113,7 @@ function assertBalancedLatexEnvironments(source: string, label: string): void {
   let m: RegExpExecArray | null;
   while ((m = envRe.exec(stripped)) !== null) {
     const [, kind, env] = m;
+    if (!env) continue;
     if (kind === 'begin') {
       stack.push(env);
     } else {
@@ -164,7 +165,7 @@ function assertNoUnescapedLatexSpecialsInUserSpans(source: string, label: string
   expect(spans.length, `${label}: expected rendered escaped user spans`).toBeGreaterThan(0);
 
   for (const match of spans) {
-    const body = match[1];
+    const body = match[1] ?? '';
     for (let i = 0; i < body.length; i++) {
       const ch = body[i];
       if (ch === '%' || ch === '$' || ch === '&' || ch === '#') {
@@ -558,7 +559,7 @@ describe('1. Hostile Fuzz Corpus across ALL 20 Predefined Templates (10 Typst + 
         expect(res.ok, `${template.id} [${label}] error: ${res.error}`).toBe(true);
         expect(res.engine).toBe('latex');
         const hasPdf = Boolean(res.pdfBytes && res.pdfBytes.byteLength > 0);
-        const hasSvg = Boolean(res.svgPages && res.svgPages.length > 0 && res.svgPages[0].includes('<svg'));
+        const hasSvg = Boolean(res.svgPages && res.svgPages.length > 0 && res.svgPages[0]?.includes('<svg'));
         expect(hasPdf || hasSvg, `${template.id} [${label}] must produce pdfBytes or svgPages`).toBe(true);
       }
     });
@@ -605,7 +606,7 @@ describe('1. Hostile Fuzz Corpus across ALL 20 Predefined Templates (10 Typst + 
         expect(res.ok, `${template.id} [${label}] error: ${res.error}`).toBe(true);
         expect(res.engine).toBe('typst');
         const hasPdf = Boolean(res.pdfBytes && res.pdfBytes.byteLength > 0);
-        const hasSvg = Boolean(res.svgPages && res.svgPages.length > 0 && res.svgPages[0].includes('<svg'));
+        const hasSvg = Boolean(res.svgPages && res.svgPages.length > 0 && res.svgPages[0]?.includes('<svg'));
         expect(hasPdf || hasSvg, `${template.id} [${label}] must produce pdfBytes or svgPages`).toBe(true);
       }
     });
@@ -760,8 +761,10 @@ describe('2. Adversarial TeX & Typst Custom-Template Sanitizer Matrix', () => {
   });
 
   it('rejects malicious custom templates directly inside compileAnyTemplate', async () => {
+    const baseLatexTemplate = LATEX_TEMPLATES[0];
+    if (!baseLatexTemplate) throw new Error('Expected at least one LaTeX template');
     const evilLatexTemplate: TemplateDefinition = {
-      ...LATEX_TEMPLATES[0],
+      ...baseLatexTemplate,
       id: 'custom-evil-latex',
       isCustom: true,
       customSource: '\\documentclass{article}\\begin{document}\\immediate\\write18{id}\\end{document}',
@@ -775,8 +778,10 @@ describe('2. Adversarial TeX & Typst Custom-Template Sanitizer Matrix', () => {
     expect(latexRes.ok).toBe(false);
     expect(latexRes.error).toMatch(/TEX_SHELL_ESCAPE|sanitizer|blocked/i);
 
+    const baseTypstTemplate = TYPST_TEMPLATES[0];
+    if (!baseTypstTemplate) throw new Error('Expected at least one Typst template');
     const evilTypstTemplate: TemplateDefinition = {
-      ...TYPST_TEMPLATES[0],
+      ...baseTypstTemplate,
       id: 'custom-evil-typst',
       isCustom: true,
       customSource: '#let p = plugin("evil.wasm")\n= {{NAME}}',
@@ -1156,10 +1161,10 @@ describe('3. Zero-Leak Redaction & Share-Link Stress Suite', () => {
       );
 
       expect(res.profile.basics.name).toBe('[Candidate]');
-      expect(res.profile.work[0].company).toBe('[Organization A]');
-      expect(res.profile.education[0].institution).toBe('[Institution 1]');
-      expect(res.profile.education[0].startDate).toBe('[Redacted]');
-      expect(res.profile.education[0].endDate).toBe('[Redacted]');
+      expect(res.profile.work[0]?.company).toBe('[Organization A]');
+      expect(res.profile.education[0]?.institution).toBe('[Institution 1]');
+      expect(res.profile.education[0]?.startDate).toBe('[Redacted]');
+      expect(res.profile.education[0]?.endDate).toBe('[Redacted]');
       expect(res.profile.references).toEqual([]);
       expect(res.redactionSummary.anonymized).toBe(true);
     });

@@ -324,8 +324,9 @@ export function ProfileEditor({
     index: number,
     patch: Partial<CareerProfile[K][number]>
   ) {
-    const list = [...profile[section]] as CareerProfile[K];
-    list[index] = { ...list[index], ...patch };
+    const items = profile[section] as ReadonlyArray<CareerProfile[K][number]>;
+    if (index < 0 || index >= items.length) return;
+    const list = items.map((item, i) => (i === index ? { ...item, ...patch } : item)) as CareerProfile[K];
     onChangeProfile({ ...profile, [section]: list });
   }
 
@@ -349,8 +350,9 @@ export function ProfileEditor({
   ) {
     const target = index + direction;
     const list: unknown[] = [...profile[section]];
-    if (target < 0 || target >= list.length) return;
+    if (index < 0 || index >= list.length || target < 0 || target >= list.length) return;
     const [removed] = list.splice(index, 1);
+    if (removed === undefined) return;
     list.splice(target, 0, removed);
     onChangeProfile({ ...profile, [section]: list as CareerProfile[K] });
   }

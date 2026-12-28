@@ -702,8 +702,8 @@ function collectFallbackLines(
 
 function hexToRgbUnit(hex: string | undefined, fallback: [number, number, number]): [number, number, number] {
   const m = String(hex ?? '').trim().match(/^#?([0-9a-fA-F]{6})$/);
-  if (!m) return fallback;
-  const h = m[1];
+  const h = m?.[1];
+  if (!h) return fallback;
   return [
     +(parseInt(h.slice(0, 2), 16) / 255).toFixed(3),
     +(parseInt(h.slice(2, 4), 16) / 255).toFixed(3),

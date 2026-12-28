@@ -48,7 +48,6 @@ import type {
   CareerProfile,
   DesignTokens,
   FollowEdge,
-  LocaleCode,
   PublicProfileCard,
   ResumeBranch,
   ShareLink,
@@ -69,7 +68,7 @@ type WorkspaceTab = 'editor' | 'templates' | 'versioning' | 'ai' | 'privacy' | '
 
 function parseShareIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/s\/([a-zA-Z0-9._-]+)\/?$/);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
 export default function App() {
@@ -144,10 +143,11 @@ export default function App() {
       // Subscribe to owner-only collections & community lists strictly after auth resolves
       unsubs.push(
         subscribeOwnerBranches(nextUser.uid, (cloudBranches) => {
-          if (cloudBranches.length > 0) {
+          const firstCloudBranch = cloudBranches[0];
+          if (firstCloudBranch) {
             setBranches(cloudBranches);
             setActiveBranchId((curr) =>
-              cloudBranches.some((b) => b.branchId === curr) ? curr : cloudBranches[0].branchId
+              cloudBranches.some((b) => b.branchId === curr) ? curr : firstCloudBranch.branchId
             );
             setCloudBootstrapped(true);
             setHasUnsavedChanges(false);
@@ -221,14 +221,22 @@ export default function App() {
     return ok ? auth.currentUser : null;
   }, [handleSignIn]);
 
-  const activeBranch = useMemo(
-    () => branches.find((b) => b.branchId === activeBranchId) ?? branches[0],
-    [branches, activeBranchId]
+  const fallbackBranch = useMemo<ResumeBranch>(() => {
+    const first = initialPlayground.branches[0];
+    if (!first) {
+      throw new Error('Initial studio state must include at least one branch.');
+    }
+    return first;
+  }, [initialPlayground]);
+
+  const activeBranch = useMemo<ResumeBranch>(
+    () => branches.find((b) => b.branchId === activeBranchId) ?? branches[0] ?? fallbackBranch,
+    [branches, activeBranchId, fallbackBranch]
   );
 
-  const mainBranch = useMemo(
-    () => branches.find((b) => b.isMain || b.branchId === 'main') ?? branches[0],
-    [branches]
+  const mainBranch = useMemo<ResumeBranch>(
+    () => branches.find((b) => b.isMain || b.branchId === 'main') ?? branches[0] ?? fallbackBranch,
+    [branches, fallbackBranch]
   );
 
   const allCustomTemplates = useMemo(() => {
@@ -542,7 +550,7 @@ export default function App() {
                   />
                 ) : (
                   <div className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-800 flex items-center justify-center text-xs font-semibold">
-                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                    {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
                   </div>
                 )}
                 <button

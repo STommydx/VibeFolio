@@ -158,6 +158,7 @@ export function sanitizeTemplateSource(
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     const line = lines[lineIdx];
+    if (line === undefined) continue;
     for (const rule of rules) {
       const m = line.match(rule.pattern);
       if (m) {

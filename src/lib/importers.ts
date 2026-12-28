@@ -1,4 +1,5 @@
 import type { CareerProfile, PublicationItem } from '../types/career';
+import { CareerProfileSchema } from '../schemas/career';
 
 function uid(prefix: string, idx: number): string {
   return `${prefix}-${idx + 1}-${Math.random().toString(36).slice(2, 7)}`;
@@ -217,7 +218,7 @@ export function importJsonResume(raw: unknown): CareerProfile {
   if (Array.isArray(ext.service)) base.service = ext.service as CareerProfile['service'];
   if (Array.isArray(ext.advising)) base.advising = ext.advising as CareerProfile['advising'];
 
-  return base;
+  return CareerProfileSchema.parse(base);
 }
 
 /**
@@ -323,15 +324,20 @@ export function parseBibtex(bibtexText: string): PublicationItem[] {
   let idx = 0;
 
   while ((match = entryRegex.exec(bibtexText + '\n')) !== null) {
-    const rawType = match[1].toLowerCase();
-    const citeKey = match[2].trim();
+    const rawTypeMatch = match[1];
+    const citeKeyMatch = match[2];
     const body = match[3];
+    if (rawTypeMatch === undefined || citeKeyMatch === undefined || body === undefined) continue;
+    const rawType = rawTypeMatch.toLowerCase();
+    const citeKey = citeKeyMatch.trim();
     const fields: Record<string, string> = {};
 
     const fieldRegex = /([a-zA-Z0-9_-]+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|([0-9]+))/g;
     let fm: RegExpExecArray | null;
     while ((fm = fieldRegex.exec(body)) !== null) {
-      const key = fm[1].toLowerCase();
+      const keyMatch = fm[1];
+      if (keyMatch === undefined) continue;
+      const key = keyMatch.toLowerCase();
       const val = (fm[2] ?? fm[3] ?? fm[4] ?? '').replace(/\s+/g, ' ').replace(/[{}]/g, '').trim();
       fields[key] = val;
     }

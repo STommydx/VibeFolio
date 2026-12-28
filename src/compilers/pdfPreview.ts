@@ -1,4 +1,6 @@
-type PdfJsModule = typeof import('pdfjs-dist');
+import type * as PdfJsNamespace from 'pdfjs-dist';
+
+type PdfJsModule = typeof PdfJsNamespace;
 
 let cachedPdfJsPromise: Promise<PdfJsModule> | null = null;
 
@@ -196,7 +198,7 @@ export async function extractTextFromPdf(
           hasEOL?: boolean;
           transform?: number[];
         };
-        const y = Array.isArray(item.transform) ? item.transform[5] : null;
+        const y = Array.isArray(item.transform) ? (item.transform[5] ?? null) : null;
 
         if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) {
           if (currentLine.trim()) {

@@ -69,13 +69,15 @@ const PROVIDER_LABELS: Record<AIProviderId, string> = {
   custom: 'Custom OpenAI-Compatible',
 };
 
+const DEFAULT_GUIDED_TOPIC = {
+  id: 'work',
+  label: 'Work Experience',
+  starter:
+    'Tell me about a recent role or major project you led—what problem did you solve, what tech did you use, and what measurable impact did it achieve?',
+} as const;
+
 const GUIDED_TOPICS = [
-  {
-    id: 'work',
-    label: 'Work Experience',
-    starter:
-      'Tell me about a recent role or major project you led—what problem did you solve, what tech did you use, and what measurable impact did it achieve?',
-  },
+  DEFAULT_GUIDED_TOPIC,
   {
     id: 'publications',
     label: 'Publications & Research',
@@ -162,12 +164,12 @@ export function AiAssistantPanel({
   const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // --- Sub-tab 2: Guided Builder ---
-  const [guidedTopic, setGuidedTopic] = useState(GUIDED_TOPICS[0].id);
+  const [guidedTopic, setGuidedTopic] = useState<string>(DEFAULT_GUIDED_TOPIC.id);
   const [guidedTurns, setGuidedTurns] = useState<GuidedTurn[]>([
     {
       id: 'starter-0',
       role: 'coach',
-      text: GUIDED_TOPICS[0].starter,
+      text: DEFAULT_GUIDED_TOPIC.starter,
     },
   ]);
   const [guidedInput, setGuidedInput] = useState('');
@@ -349,7 +351,7 @@ export function AiAssistantPanel({
   // --- Guided Builder Handlers ---
   function handleSwitchGuidedTopic(topicId: string) {
     setGuidedTopic(topicId);
-    const meta = GUIDED_TOPICS.find((t) => t.id === topicId) ?? GUIDED_TOPICS[0];
+    const meta = GUIDED_TOPICS.find((t) => t.id === topicId) ?? DEFAULT_GUIDED_TOPIC;
     setGuidedTurns([
       {
         id: `starter-${topicId}-${Date.now()}`,

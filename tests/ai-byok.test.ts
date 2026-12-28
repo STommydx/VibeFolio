@@ -9,7 +9,6 @@ import {
   encryptStringAesGcm,
   getSessionConfig,
   hasEncryptedVault,
-  saveEncryptedConfig,
   setSessionConfig,
   unlockEncryptedConfig,
   type EncryptedVaultEnvelope,
@@ -93,6 +92,9 @@ describe('BYOK WebCrypto AES-GCM Key Vault', () => {
 
     const env = JSON.parse(encrypted) as EncryptedVaultEnvelope;
     const rawBytes = Buffer.from(env.ciphertext, 'base64');
+    if (rawBytes[0] === undefined) {
+      throw new Error('Expected non-empty ciphertext buffer');
+    }
     rawBytes[0] ^= 0xff;
     env.ciphertext = rawBytes.toString('base64');
 
@@ -363,7 +365,7 @@ describe('Grounding Verifier (Anti-Hallucination Guardrail)', () => {
           workId: 'work-helix',
           company: 'Helix Compute Labs',
           position: 'Staff Systems Engineer',
-          originalHighlights: SAMPLE_MAIN_PROFILE.work[0].highlights,
+          originalHighlights: SAMPLE_MAIN_PROFILE.work[0]?.highlights ?? [],
           proposedHighlights: [
             {
               text: 'Led multi-region Raft engine at 1.4M ops/sec and under 6.2ms p99 across 4 continents.',
@@ -385,22 +387,22 @@ describe('Grounding Verifier (Anti-Hallucination Guardrail)', () => {
 
     // Original input remains unmutated
     expect(rawProposal.summaryGrounded).toBe(true);
-    expect(rawProposal.workRewrites[0].proposedHighlights[1].grounded).toBe(true);
+    expect(rawProposal.workRewrites[0]?.proposedHighlights[1]?.grounded).toBe(true);
 
     // Summary flagged for hallucinated Kubernetes
     expect(verified.summaryGrounded).toBe(false);
     expect(verified.summaryWarning).toContain('Kubernetes');
 
     // First bullet grounded, second bullet flagged for fake ID, metric, and skills
-    const [b1, b2] = verified.workRewrites[0].proposedHighlights;
-    expect(b1.grounded).toBe(true);
-    expect(b1.warning).toBeUndefined();
+    const [b1, b2] = verified.workRewrites[0]?.proposedHighlights ?? [];
+    expect(b1?.grounded).toBe(true);
+    expect(b1?.warning).toBeUndefined();
 
-    expect(b2.grounded).toBe(false);
-    expect(b2.warning).toContain('fake-src-9');
-    expect(b2.warning).toContain('75%');
-    expect(b2.warning).toContain('AWS');
-    expect(b2.warning).toContain('Terraform');
+    expect(b2?.grounded).toBe(false);
+    expect(b2?.warning).toContain('fake-src-9');
+    expect(b2?.warning).toContain('75%');
+    expect(b2?.warning).toContain('AWS');
+    expect(b2?.warning).toContain('Terraform');
   });
 });
 
@@ -415,7 +417,7 @@ describe('AI Workflows & Selective Tailoring Application', () => {
           workId: 'work-helix',
           company: 'Helix Compute Labs',
           position: 'Staff Systems Engineer',
-          originalHighlights: SAMPLE_MAIN_PROFILE.work[0].highlights,
+          originalHighlights: SAMPLE_MAIN_PROFILE.work[0]?.highlights ?? [],
           proposedHighlights: [
             {
               text: 'Tailored Helix bullet 1 (1.4M ops/sec).',
@@ -433,7 +435,7 @@ describe('AI Workflows & Selective Tailoring Application', () => {
           workId: 'work-kuroshio',
           company: 'Kuroshio Cloud Research (黒潮クラウド研究所)',
           position: 'Senior Distributed Systems Engineer',
-          originalHighlights: SAMPLE_MAIN_PROFILE.work[1].highlights,
+          originalHighlights: SAMPLE_MAIN_PROFILE.work[1]?.highlights ?? [],
           proposedHighlights: [
             {
               text: 'Tailored Kuroshio bullet should NOT be applied.',
@@ -447,8 +449,8 @@ describe('AI Workflows & Selective Tailoring Application', () => {
     };
 
     const originalSummary = SAMPLE_MAIN_PROFILE.basics.summary;
-    const originalHelixHighlights = [...SAMPLE_MAIN_PROFILE.work[0].highlights];
-    const originalKuroshioHighlights = [...SAMPLE_MAIN_PROFILE.work[1].highlights];
+    const originalHelixHighlights = [...(SAMPLE_MAIN_PROFILE.work[0]?.highlights ?? [])];
+    const originalKuroshioHighlights = [...(SAMPLE_MAIN_PROFILE.work[1]?.highlights ?? [])];
 
     // Apply ONLY work-helix and summary
     const appliedWithSummary = applyApprovedTailoring(
@@ -459,15 +461,15 @@ describe('AI Workflows & Selective Tailoring Application', () => {
     );
 
     expect(appliedWithSummary.basics.summary).toBe(proposal.suggestedSummary);
-    expect(appliedWithSummary.work[0].highlights).toEqual([
+    expect(appliedWithSummary.work[0]?.highlights).toEqual([
       'Tailored Helix bullet 1 (1.4M ops/sec).',
       'Tailored Helix bullet 2 (68% faster WASM).',
     ]);
-    expect(appliedWithSummary.work[1].highlights).toEqual(originalKuroshioHighlights);
+    expect(appliedWithSummary.work[1]?.highlights).toEqual(originalKuroshioHighlights);
 
     // Ensure original profile was NOT mutated
     expect(SAMPLE_MAIN_PROFILE.basics.summary).toBe(originalSummary);
-    expect(SAMPLE_MAIN_PROFILE.work[0].highlights).toEqual(originalHelixHighlights);
+    expect(SAMPLE_MAIN_PROFILE.work[0]?.highlights).toEqual(originalHelixHighlights);
 
     // Apply with applySummary = false
     const appliedWithoutSummary = applyApprovedTailoring(
@@ -477,7 +479,7 @@ describe('AI Workflows & Selective Tailoring Application', () => {
       false
     );
     expect(appliedWithoutSummary.basics.summary).toBe(originalSummary);
-    expect(appliedWithoutSummary.work[0].highlights).toHaveLength(2);
+    expect(appliedWithoutSummary.work[0]?.highlights).toHaveLength(2);
   });
 
   it('tailorResumeToJobDescription automatically runs grounding verification and strips private compensation', async () => {
@@ -526,10 +528,10 @@ describe('AI Workflows & Selective Tailoring Application', () => {
 
     expect(result.summaryGrounded).toBe(true);
     expect(result.sectionOrderRecommendation).toEqual(['basics', 'work', 'skills']);
-    expect(result.workRewrites[0].proposedHighlights[0].grounded).toBe(true);
-    expect(result.workRewrites[0].proposedHighlights[1].grounded).toBe(false);
-    expect(result.workRewrites[0].proposedHighlights[1].warning).toContain('Snowflake');
-    expect(result.workRewrites[0].proposedHighlights[1].warning).toContain('99%');
+    expect(result.workRewrites[0]?.proposedHighlights[0]?.grounded).toBe(true);
+    expect(result.workRewrites[0]?.proposedHighlights[1]?.grounded).toBe(false);
+    expect(result.workRewrites[0]?.proposedHighlights[1]?.warning).toContain('Snowflake');
+    expect(result.workRewrites[0]?.proposedHighlights[1]?.warning).toContain('99%');
   });
 
   it('parseResumeWithAI and generateGuidedFollowUp normalize structured outputs safely', async () => {
@@ -555,8 +557,8 @@ describe('AI Workflows & Selective Tailoring Application', () => {
     );
 
     expect(parsed.profile.basics.name).toBe('Ada Lovelace');
-    expect(parsed.profile.work[0].id).toBe('work-1');
-    expect(parsed.profile.publications[0].type).toBe('journal');
+    expect(parsed.profile.work[0]?.id).toBe('work-1');
+    expect(parsed.profile.publications[0]?.type).toBe('journal');
     expect(parsed.profile.grants).toEqual([]);
     expect(parsed.warnings).toContain('Start month missing for work entry');
 
@@ -596,7 +598,7 @@ describe('AI Workflows & Selective Tailoring Application', () => {
     );
 
     expect(followUp.reply).toContain('ZeroCopy-KV');
-    expect(followUp.suggestedPatch?.projects?.[0].id).toBe('proj-1');
+    expect(followUp.suggestedPatch?.projects?.[0]?.id).toBe('proj-1');
     expect(followUp.nextPrompt).toContain('throughput');
   });
 });
