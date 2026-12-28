@@ -85,8 +85,10 @@ function PdfCanvasMount({ page, zoom }: { page: RenderedPdfPage; zoom: number })
     if (!host) return;
     host.innerHTML = '';
     const canvas = page.canvas;
-    canvas.style.width = `${Math.round(page.width * zoom)}px`;
-    canvas.style.height = `${Math.round(page.height * zoom)}px`;
+    const baseDisplayWidth = Math.min(page.width, 580);
+    canvas.style.width = `${Math.round(baseDisplayWidth * zoom)}px`;
+    canvas.style.maxWidth = zoom <= 1 ? '100%' : 'none';
+    canvas.style.height = 'auto';
     canvas.style.display = 'block';
     host.appendChild(canvas);
     return () => {
@@ -96,7 +98,7 @@ function PdfCanvasMount({ page, zoom }: { page: RenderedPdfPage; zoom: number })
     };
   }, [page, zoom]);
 
-  return <div ref={hostRef} className="leading-none" />;
+  return <div ref={hostRef} className="leading-none max-w-full" />;
 }
 
 export function LivePreviewPane({
@@ -149,7 +151,15 @@ export function LivePreviewPane({
 
       setCompileResult(result);
 
-      if (result.ok && result.pdfBytes && result.pdfBytes.byteLength > 0) {
+      // Prefer native browser SVG rendering for svg-fallback so CJK/Unicode glyphs render crisply;
+      // rasterize real WASM PDF bytes with PDF.js when produced by Typst/pdfTeX/XeTeX WASM.
+      const shouldRasterizePdf =
+        result.ok &&
+        result.pdfBytes &&
+        result.pdfBytes.byteLength > 0 &&
+        (result.subEngine !== 'svg-fallback' || !result.svgPages?.length);
+
+      if (shouldRasterizePdf && result.pdfBytes) {
         try {
           const pages = await renderPdfToCanvases(result.pdfBytes, { scale: 1.35 });
           if (seq !== compileSeqRef.current) return;
@@ -280,13 +290,13 @@ export function LivePreviewPane({
       <div className="border-b border-stone-200 bg-white px-3.5 py-2.5 space-y-2.5">
         {/* Row 1: Template Picker & View Mode */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <FileText className="h-4 w-4 shrink-0 text-indigo-600" />
             <select
               aria-label="Select template"
               value={activeTemplate.id}
               onChange={(e) => onSelectTemplate(e.target.value)}
-              className="max-w-xs truncate rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              className="max-w-[200px] truncate rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
             >
               <optgroup label={`Typst Templates (${groupedTemplates.typst.length})`}>
                 {groupedTemplates.typst.map((tpl) => (
@@ -599,11 +609,12 @@ export function LivePreviewPane({
               compileResult?.svgPages &&
               compileResult.svgPages.length > 0 &&
               compileResult.svgPages.map((svg, idx) => (
-                <div key={idx} className="flex flex-col items-center gap-1.5">
+                <div key={idx} className="flex flex-col items-center gap-1.5 w-full">
                   <div
-                    className="overflow-hidden rounded-xs bg-white shadow-md ring-1 ring-stone-300/70"
+                    className="overflow-hidden rounded-xs bg-white shadow-md ring-1 ring-stone-300/70 [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
                     style={{
-                      width: `${Math.round(640 * zoom)}px`,
+                      width: `${Math.round(580 * zoom)}px`,
+                      maxWidth: zoom <= 1 ? '100%' : 'none',
                     }}
                     dangerouslySetInnerHTML={{ __html: svg }}
                   />

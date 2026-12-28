@@ -463,13 +463,13 @@ export default function App() {
               </div>
             </div>
 
-            <div className="hidden md:flex items-center gap-1.5 pl-3 border-l border-stone-200">
+            <div className="hidden md:flex items-center gap-1.5 pl-3 border-l border-stone-200 min-w-0">
               <GitBranch className="w-3.5 h-3.5 text-stone-500 shrink-0" />
               <select
                 aria-label="Active resume branch"
                 value={activeBranch.branchId}
                 onChange={(e) => setActiveBranchId(e.target.value)}
-                className="text-xs font-medium bg-stone-100 hover:bg-stone-200/70 text-stone-800 rounded-md px-2 py-1 border border-stone-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                className="max-w-[180px] truncate text-xs font-medium bg-stone-100 hover:bg-stone-200/70 text-stone-800 rounded-md px-2 py-1 border border-stone-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               >
                 {branches.map((b) => (
                   <option key={b.branchId} value={b.branchId}>
@@ -477,14 +477,14 @@ export default function App() {
                   </option>
                 ))}
               </select>
-              <span className="text-[11px] font-code text-stone-500 px-1.5 py-0.5 rounded bg-stone-100">
+              <span className="text-[11px] font-code text-stone-500 px-1.5 py-0.5 rounded bg-stone-100 shrink-0">
                 {activeBranch.locale}
               </span>
             </div>
           </div>
 
           {/* Primary Studio Tabs */}
-          <nav aria-label="Workspace sections" className="hidden xl:flex items-center gap-1">
+          <nav aria-label="Workspace sections" className="hidden 2xl:flex items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -493,7 +493,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     isActive
                       ? 'bg-stone-900 text-white shadow-xs'
                       : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
@@ -569,7 +569,7 @@ export default function App() {
         </div>
 
         {/* Mobile / Compact Secondary Tab Bar */}
-        <div className="xl:hidden border-t border-stone-200 px-3 py-1.5 flex items-center gap-1 overflow-x-auto bg-stone-50/80">
+        <div className="2xl:hidden border-t border-stone-200 px-3 py-1.5 flex items-center gap-1 overflow-x-auto bg-stone-50/80">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
