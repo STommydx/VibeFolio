@@ -1,7 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -11,9 +10,11 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  Maximize2,
   Plus,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   BranchCommit,
@@ -38,12 +39,38 @@ export interface VersioningPanelProps {
   onCommitSnapshot: (message: string) => void;
   onApplyPull: (nextData: CareerProfile, summary: string) => void;
   onDeleteBranch?: (branchId: string) => void;
+  /** Slim drawer mode (default true) omits duplicate Branch cards/Fork form since Hub & Top Bar own them */
+  drawerMode?: boolean;
 }
+
+const SECTION_LABELS: Record<SectionKey, string> = {
+  basics: 'Basics',
+  work: 'Experience',
+  education: 'Education',
+  projects: 'Projects',
+  skills: 'Skills',
+  publications: 'Publications',
+  grants: 'Grants',
+  teaching: 'Teaching',
+  talks: 'Talks',
+  patents: 'Patents',
+  service: 'Service',
+  advising: 'Advising',
+  awards: 'Awards',
+  certificates: 'Certificates',
+  volunteer: 'Volunteer',
+  languages: 'Languages',
+  interests: 'Interests',
+  references: 'References',
+};
+
+const INPUT_CLS =
+  'w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-[#3730A3] focus:outline-none focus:ring-2 focus:ring-[#3730A3]/15 transition';
 
 function shortSha(id: string): string {
   if (!id) return '0000000';
   const cleaned = id.replace(/^cmt-/, '');
-  return cleaned.slice(0, 8);
+  return cleaned.slice(0, 7);
 }
 
 function formatTimestamp(iso: string): string {
@@ -69,20 +96,70 @@ function slugifyBranch(raw: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function formatDiffValue(val: unknown): string {
-  if (val === undefined || val === null || val === '') return '—';
-  if (typeof val === 'string') return val;
+function humanizeFieldKey(key: string): string {
+  return key
+    .replace(/([A-Z])/g, ' $1')
+    .replace(/[_-]+/g, ' ')
+    .replace(/^\w/, (c) => c.toUpperCase())
+    .trim();
+}
+
+function formatReadableValue(val: unknown): Array<{ label?: string; text: string }> {
+  if (val === undefined || val === null || val === '') {
+    return [{ text: '—' }];
+  }
+  if (typeof val === 'string') {
+    return [{ text: val }];
+  }
+  if (typeof val === 'number' || typeof val === 'boolean') {
+    return [{ text: String(val) }];
+  }
   if (Array.isArray(val)) {
-    if (val.length === 0) return '[]';
+    if (val.length === 0) return [{ text: 'None' }];
     if (val.every((x) => typeof x === 'string')) {
-      return val.map((s) => `• ${s}`).join('\n');
+      return [{ text: (val as string[]).map((s) => `• ${s}`).join('\n') }];
     }
-    return JSON.stringify(val, null, 2);
+    return [{ text: JSON.stringify(val, null, 2) }];
   }
   if (typeof val === 'object') {
-    return JSON.stringify(val, null, 2);
+    const rows: Array<{ label?: string; text: string }> = [];
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (k === 'id' || v === undefined || v === null || v === '') continue;
+      if (Array.isArray(v)) {
+        if (v.length === 0) continue;
+        const text = v.every((x) => typeof x === 'string')
+          ? (v as string[]).map((s) => `• ${s}`).join('\n')
+          : JSON.stringify(v);
+        rows.push({ label: humanizeFieldKey(k), text });
+      } else if (typeof v === 'object') {
+        const subPairs = Object.entries(v as Record<string, unknown>)
+          .filter(([, sv]) => sv !== undefined && sv !== null && sv !== '')
+          .map(([sk, sv]) => `${humanizeFieldKey(sk)}: ${String(sv)}`)
+          .join(', ');
+        if (subPairs) rows.push({ label: humanizeFieldKey(k), text: subPairs });
+      } else {
+        rows.push({ label: humanizeFieldKey(k), text: String(v) });
+      }
+    }
+    return rows.length > 0 ? rows : [{ text: 'Empty entry' }];
   }
-  return String(val);
+  return [{ text: String(val) }];
+}
+
+function ReadableValueBlock({ value }: { value: unknown }) {
+  const rows = formatReadableValue(value);
+  return (
+    <div className="space-y-1.5 text-xs leading-relaxed text-stone-800">
+      {rows.map((row, idx) => (
+        <div key={idx}>
+          {row.label && (
+            <span className="font-medium text-stone-600">{row.label}: </span>
+          )}
+          <span className="whitespace-pre-wrap break-words">{row.text}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function candidateKey(c: Pick<PullCandidate, 'section' | 'itemId'>): string {
@@ -98,10 +175,11 @@ export function VersioningPanel({
   onCommitSnapshot,
   onApplyPull,
   onDeleteBranch,
+  drawerMode = true,
 }: VersioningPanelProps) {
-  const [subTab, setSubTab] = useState<'history' | 'pull'>('history');
+  const [activeSegment, setActiveSegment] = useState<'snapshots' | 'compare' | 'pull'>('snapshots');
 
-  // Fork form state
+  // Optional Fork form state
   const [showForkForm, setShowForkForm] = useState(false);
   const [forkSourceId, setForkSourceId] = useState(activeBranch.branchId);
   const [forkName, setForkName] = useState('');
@@ -109,11 +187,11 @@ export function VersioningPanel({
   const [forkDesc, setForkDesc] = useState('');
   const [forkError, setForkError] = useState<string | null>(null);
 
-  // Commit snapshot state
-  const [commitMessage, setCommitMessage] = useState('');
-
-  // Branch delete confirmation
+  // Branch delete confirmation (only used when drawerMode is false)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  // Snapshot message
+  const [commitMessage, setCommitMessage] = useState('');
 
   // Diff explorer state
   const [diffMode, setDiffMode] = useState<'vs-main' | 'commits'>('vs-main');
@@ -121,11 +199,22 @@ export function VersioningPanel({
   const [baseCommitId, setBaseCommitId] = useState<string>('');
   const [targetCommitId, setTargetCommitId] = useState<string>('');
   const [expandedDiffKeys, setExpandedDiffKeys] = useState<Record<string, boolean>>({});
+  const [wideDiffEntry, setWideDiffEntry] = useState<ItemDiffEntry | null>(null);
 
   // Selective pull state
   const [selectedPullKeys, setSelectedPullKeys] = useState<Record<string, boolean>>({});
   const [expandedPullKeys, setExpandedPullKeys] = useState<Record<string, boolean>>({});
   const [pullSuccessNotice, setPullSuccessNotice] = useState<string | null>(null);
+
+  // Close wide diff modal on Esc
+  useEffect(() => {
+    if (!wideDiffEntry) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setWideDiffEntry(null);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [wideDiffEntry]);
 
   const mainBranch = useMemo(
     () => branches.find((b) => b.isMain) ?? branches[0],
@@ -133,10 +222,7 @@ export function VersioningPanel({
   );
 
   const sortedCommits = useMemo(
-    () =>
-      [...commits].sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
-      ),
+    () => [...commits].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [commits]
   );
 
@@ -147,7 +233,6 @@ export function VersioningPanel({
 
   const displayedHistory = showAllBranchesHistory ? sortedCommits : activeBranchCommits;
 
-  // Resolve effective base & target commits for 2-commit diff mode
   const effectiveTargetCommit = useMemo(() => {
     if (targetCommitId) {
       const found = sortedCommits.find((c) => c.commitId === targetCommitId);
@@ -209,11 +294,15 @@ export function VersioningPanel({
     return computePullCandidates(mainBranch.data, activeBranch.data, forkBaseProfile);
   }, [mainBranch, activeBranch.isMain, activeBranch.data, forkBaseProfile]);
 
+  const chosenPullCandidates = useMemo(
+    () => pullCandidates.filter((c) => selectedPullKeys[candidateKey(c)]),
+    [pullCandidates, selectedPullKeys]
+  );
+
   function handleSubmitFork(e: React.FormEvent) {
     e.preventDefault();
     setForkError(null);
-    const source =
-      branches.find((b) => b.branchId === forkSourceId) ?? activeBranch;
+    const source = branches.find((b) => b.branchId === forkSourceId) ?? activeBranch;
     const computedSlug = slugifyBranch(forkSlug || forkName);
     if (!computedSlug || computedSlug === 'main') {
       setForkError('Please enter a valid branch slug other than "main".');
@@ -223,12 +312,7 @@ export function VersioningPanel({
       setForkError(`Branch "${computedSlug}" already exists.`);
       return;
     }
-    onForkBranch(
-      source,
-      computedSlug,
-      forkName.trim() || computedSlug,
-      forkDesc.trim()
-    );
+    onForkBranch(source, computedSlug, forkName.trim() || computedSlug, forkDesc.trim());
     setForkName('');
     setForkSlug('');
     setForkDesc('');
@@ -240,6 +324,20 @@ export function VersioningPanel({
     const msg = commitMessage.trim() || 'Save profile snapshot';
     onCommitSnapshot(msg);
     setCommitMessage('');
+  }
+
+  function handleQuickCompareCommit(cmt: BranchCommit) {
+    setDiffMode('commits');
+    setTargetCommitId(cmt.commitId);
+    if (cmt.parentCommitId) {
+      setBaseCommitId(cmt.parentCommitId);
+    } else {
+      const idx = sortedCommits.findIndex((c) => c.commitId === cmt.commitId);
+      const prev = idx >= 0 ? sortedCommits[idx + 1] : undefined;
+      setBaseCommitId(prev?.commitId ?? cmt.commitId);
+    }
+    setExpandedDiffKeys({});
+    setActiveSegment('compare');
   }
 
   function togglePullKey(key: string) {
@@ -264,11 +362,6 @@ export function VersioningPanel({
     setSelectedPullKeys(next);
   }
 
-  const chosenPullCandidates = useMemo(
-    () => pullCandidates.filter((c) => selectedPullKeys[candidateKey(c)]),
-    [pullCandidates, selectedPullKeys]
-  );
-
   function handleExecutePull() {
     if (!mainBranch || chosenPullCandidates.length === 0) return;
     const selectedPairs: Array<{ section: SectionKey; itemId: string }> =
@@ -281,133 +374,129 @@ export function VersioningPanel({
       activeBranch.data,
       selectedPairs
     );
-    const summary = `Cherry-picked ${chosenPullCandidates.length} update${
+    const summary = `Pulled ${chosenPullCandidates.length} update${
       chosenPullCandidates.length > 1 ? 's' : ''
-    } from main (${chosenPullCandidates
+    } from master (${chosenPullCandidates
       .slice(0, 3)
       .map((c) => c.label)
       .join(', ')}${chosenPullCandidates.length > 3 ? '…' : ''})`;
     onApplyPull(nextData, summary);
     setSelectedPullKeys({});
     setPullSuccessNotice(summary);
-    setTimeout(() => setPullSuccessNotice(null), 4000);
+    window.setTimeout(() => setPullSuccessNotice(null), 4000);
   }
 
   return (
-    <div className="flex h-full flex-col bg-stone-50 text-stone-900">
-      {/* Header & Commit Snapshot Bar */}
-      <div className="border-b border-stone-200 bg-white px-4 py-3 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-editorial text-lg font-semibold tracking-tight text-stone-900">
-              Branches, Diff &amp; Selective Pull
-            </h2>
-            <p className="text-xs text-stone-500">
-              Maintain your canonical <span className="font-code text-stone-700">main</span> master
-              and fork tailored variants without losing sync
-            </p>
+    <div className="flex h-full min-h-0 flex-col bg-stone-50 text-stone-900">
+      {/* Top Bar: Branch Context + Fork Trigger + 3-Segment Switcher */}
+      <div className="shrink-0 border-b border-stone-200 bg-white px-4 py-3 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex items-center gap-2">
+            <GitBranch className="h-4 w-4 shrink-0 text-[#3730A3]" />
+            <span className="truncate text-xs font-semibold text-stone-900">
+              {activeBranch.name}
+            </span>
+            <span className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[11px] text-stone-600 shrink-0">
+              {activeBranch.branchId}
+            </span>
           </div>
           <button
             type="button"
+            aria-expanded={showForkForm}
             onClick={() => {
               setForkSourceId(activeBranch.branchId);
               setForkError(null);
               setShowForkForm((s) => !s);
             }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 transition"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-50 transition"
           >
-            <Plus className="h-3.5 w-3.5" /> Fork Branch
+            <Plus className="h-3.5 w-3.5" />
+            Fork Branch
           </button>
         </div>
 
-        {/* Fork New Branch Collapsible Form */}
+        {/* Collapsible Fork Form */}
         {showForkForm && (
           <form
             onSubmit={handleSubmitFork}
-            className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-3"
+            className="rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
-                <GitBranch className="h-3.5 w-3.5 text-indigo-600" />
-                Fork New Tailored Branch
+              <span className="text-xs font-semibold text-stone-900">
+                Fork Tailored Branch
               </span>
               <button
                 type="button"
                 onClick={() => setShowForkForm(false)}
-                className="text-xs text-stone-500 hover:text-stone-800"
+                className="text-xs text-stone-600 hover:text-stone-900"
               >
                 Cancel
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div>
-                <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-stone-600 mb-1">
                   Source Branch
                 </label>
                 <select
                   value={forkSourceId}
                   onChange={(e) => setForkSourceId(e.target.value)}
-                  className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                  className={INPUT_CLS}
                 >
                   {branches.map((b) => (
                     <option key={b.branchId} value={b.branchId}>
-                      {b.branchId} ({b.name})
+                      {b.name} ({b.branchId})
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-stone-600 mb-1">
                   Display Name
                 </label>
                 <input
                   type="text"
                   required
                   value={forkName}
-                  onChange={(e) => {
-                    setForkName(e.target.value);
-                    if (!forkSlug) {
-                      // Preview slug auto-derived
-                    }
-                  }}
-                  placeholder="Staff Infra SWE 2026"
-                  className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                  onChange={(e) => setForkName(e.target.value)}
+                  placeholder="Staff Infra SWE"
+                  className={INPUT_CLS}
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                  Branch Slug
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-stone-600 mb-1">
+                  Slug
                 </label>
                 <input
                   type="text"
                   value={forkSlug}
                   onChange={(e) => setForkSlug(e.target.value)}
                   placeholder={slugifyBranch(forkName) || 'swe-infra-2026'}
-                  className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 font-code text-xs text-stone-900"
+                  className={INPUT_CLS + ' font-code'}
                 />
               </div>
-              <div className="sm:col-span-3">
-                <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                  Description (Optional)
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-stone-600 mb-1">
+                  Note (Optional)
                 </label>
                 <input
                   type="text"
                   value={forkDesc}
                   onChange={(e) => setForkDesc(e.target.value)}
-                  placeholder="Focused on distributed systems leadership and WebAssembly runtime impact"
-                  className="w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900"
+                  placeholder="Focus on distributed systems & leadership"
+                  className={INPUT_CLS}
                 />
               </div>
             </div>
             {forkError && (
-              <p role="alert" className="text-xs text-rose-700 font-medium">
+              <p role="alert" className="text-xs font-medium text-red-700">
                 {forkError}
               </p>
             )}
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#3730A3] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] transition"
               >
                 <GitBranch className="h-3.5 w-3.5" /> Create Fork
               </button>
@@ -415,72 +504,35 @@ export function VersioningPanel({
           </form>
         )}
 
-        {/* Branch Selector Strip */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
-            Branches ({branches.length})
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {/* Optional Branch List ONLY when not in slim drawerMode */}
+        {!drawerMode && (
+          <div className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white overflow-hidden">
             {branches.map((branch) => {
               const isActive = branch.branchId === activeBranch.branchId;
               const confirmingDelete = pendingDeleteId === branch.branchId;
               return (
                 <div
                   key={branch.branchId}
-                  onClick={() => onSelectBranch(branch.branchId)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectBranch(branch.branchId);
-                    }
-                  }}
-                  className={`group flex items-start justify-between gap-2 rounded-lg border p-2.5 text-left transition cursor-pointer ${
-                    isActive
-                      ? 'border-indigo-500 bg-indigo-50/40 ring-1 ring-indigo-500/20'
-                      : 'border-stone-200 bg-white hover:border-stone-300 hover:bg-stone-50/60'
+                  className={`flex items-center justify-between gap-2 px-3 py-2 ${
+                    isActive ? 'bg-indigo-50/50' : 'bg-white'
                   }`}
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <GitBranch
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          isActive ? 'text-indigo-600' : 'text-stone-400'
-                        }`}
-                      />
+                  <button
+                    type="button"
+                    onClick={() => onSelectBranch(branch.branchId)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-stone-900">
                         {branch.name}
                       </span>
-                      {branch.isMain && (
-                        <span className="rounded-full bg-slate-900 px-1.5 py-0.2 font-code text-[10px] font-medium text-white">
-                          main
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] text-stone-500">
-                      <span className="font-code text-[10px] text-stone-600">
+                      <span className="font-code text-[10px] text-stone-500">
                         {branch.branchId}
                       </span>
-                      <span>·</span>
-                      <span className="font-code text-[10px]">
-                        @{shortSha(branch.headCommitId)}
-                      </span>
-                      <span>·</span>
-                      <span className="uppercase text-[10px]">{branch.locale}</span>
                     </div>
-                    {branch.description && (
-                      <p className="truncate text-[11px] text-stone-500">
-                        {branch.description}
-                      </p>
-                    )}
-                  </div>
-
+                  </button>
                   {onDeleteBranch && !branch.isMain && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="shrink-0 flex items-center gap-1"
-                    >
+                    <div className="shrink-0 flex items-center gap-1">
                       {confirmingDelete ? (
                         <>
                           <button
@@ -489,14 +541,14 @@ export function VersioningPanel({
                               onDeleteBranch(branch.branchId);
                               setPendingDeleteId(null);
                             }}
-                            className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-rose-700"
+                            className="rounded bg-red-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-red-800"
                           >
                             Delete
                           </button>
                           <button
                             type="button"
                             onClick={() => setPendingDeleteId(null)}
-                            className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600 hover:bg-stone-200"
+                            className="rounded border border-stone-200 bg-white px-2 py-0.5 text-[11px] text-stone-600 hover:bg-stone-50"
                           >
                             Cancel
                           </button>
@@ -506,7 +558,7 @@ export function VersioningPanel({
                           type="button"
                           title={`Delete branch ${branch.branchId}`}
                           onClick={() => setPendingDeleteId(branch.branchId)}
-                          className="rounded p-1 text-stone-400 opacity-70 hover:bg-rose-50 hover:text-rose-600 hover:opacity-100"
+                          className="rounded p-1 text-stone-500 hover:bg-red-50 hover:text-red-700"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -517,228 +569,342 @@ export function VersioningPanel({
               );
             })}
           </div>
-        </div>
+        )}
 
-        {/* Commit Snapshot Input */}
-        <form onSubmit={handleCommit} className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <GitCommitHorizontal className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-            <input
-              type="text"
-              value={commitMessage}
-              onChange={(e) => setCommitMessage(e.target.value)}
-              placeholder={`Commit snapshot to "${activeBranch.branchId}" (e.g., Added SOSP paper & refined summary)`}
-              className="w-full rounded-md border border-stone-200 bg-stone-50 pl-8 pr-3 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
-            />
-          </div>
+        {/* 3-Segment Switcher */}
+        <div
+          role="tablist"
+          aria-label="History and diff views"
+          className="grid grid-cols-3 rounded-lg border border-stone-200 bg-stone-100 p-0.5"
+        >
           <button
-            type="submit"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
+            type="button"
+            role="tab"
+            aria-selected={activeSegment === 'snapshots'}
+            onClick={() => setActiveSegment('snapshots')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+              activeSegment === 'snapshots'
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
           >
-            <GitCommitHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-            Commit Snapshot
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span>Snapshots</span>
           </button>
-        </form>
-
-        {/* Sub-tab Switcher */}
-        <div className="flex items-center justify-between pt-1">
-          <div className="inline-flex rounded-md border border-stone-200 bg-stone-100/80 p-0.5">
-            <button
-              type="button"
-              onClick={() => setSubTab('history')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition ${
-                subTab === 'history'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              <Diff className="h-3.5 w-3.5" />
-              History &amp; Visual Diff
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('pull')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition ${
-                subTab === 'pull'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              <GitPullRequest className="h-3.5 w-3.5" />
-              Selective Pull from main
-              {!activeBranch.isMain && pullCandidates.length > 0 && (
-                <span className="rounded-full bg-indigo-600 px-1.5 py-0.2 font-code text-[10px] text-white">
-                  {pullCandidates.length}
-                </span>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSegment === 'compare'}
+            onClick={() => setActiveSegment('compare')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+              activeSegment === 'compare'
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Diff className="h-3.5 w-3.5 shrink-0" />
+            <span>Compare</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSegment === 'pull'}
+            onClick={() => setActiveSegment('pull')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+              activeSegment === 'pull'
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <GitPullRequest className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Pull</span>
+            {!activeBranch.isMain && pullCandidates.length > 0 && (
+              <span className="rounded-full bg-[#3730A3] px-1.5 py-0.2 font-code text-[10px] tabular-nums text-white">
+                {pullCandidates.length}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
-      {/* Main Scrollable Content */}
+      {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {subTab === 'history' ? (
+        {/* ================= 1. SNAPSHOTS TIMELINE ================= */}
+        {activeSegment === 'snapshots' && (
           <>
-            {/* Visual Diff Explorer */}
+            <form onSubmit={handleCommit} className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <GitCommitHorizontal className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
+                <input
+                  type="text"
+                  value={commitMessage}
+                  onChange={(e) => setCommitMessage(e.target.value)}
+                  placeholder="Snapshot note (e.g., Added latest paper)"
+                  className={INPUT_CLS + ' pl-8'}
+                />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#3730A3] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] transition"
+              >
+                Save Snapshot
+              </button>
+            </form>
+
             <div className="rounded-lg border border-stone-200 bg-white overflow-hidden">
-              <div className="border-b border-stone-200 bg-stone-50/70 px-4 py-3 space-y-2.5">
+              <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-3.5 py-2.5">
+                <span className="text-xs font-semibold text-stone-900">
+                  Timeline ({displayedHistory.length})
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-stone-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showAllBranchesHistory}
+                    onChange={(e) => setShowAllBranchesHistory(e.target.checked)}
+                    className="rounded border-stone-300 text-[#3730A3] focus:ring-[#3730A3]"
+                  />
+                  All branches
+                </label>
+              </div>
+
+              <div className="divide-y divide-stone-200">
+                {displayedHistory.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-xs text-stone-500">
+                    No snapshots recorded yet for this branch.
+                  </p>
+                ) : (
+                  displayedHistory.map((cmt) => {
+                    const isHead = cmt.commitId === activeBranch.headCommitId;
+                    return (
+                      <div
+                        key={cmt.commitId}
+                        className="flex items-start justify-between gap-3 px-3.5 py-3 hover:bg-stone-50/70 transition"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-medium text-stone-900">
+                              {cmt.message}
+                            </span>
+                            {isHead && (
+                              <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 font-code text-[10px] font-medium text-emerald-800 ring-1 ring-emerald-200">
+                                Current
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-stone-500">
+                            <span className="font-code text-[#3730A3]">
+                              {shortSha(cmt.commitId)}
+                            </span>
+                            <span>·</span>
+                            <span className="tabular-nums">{formatTimestamp(cmt.createdAt)}</span>
+                            {showAllBranchesHistory && (
+                              <>
+                                <span>·</span>
+                                <span className="font-code text-stone-600">{cmt.branchId}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickCompareCommit(cmt)}
+                          className="shrink-0 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition"
+                        >
+                          Compare
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ================= 2. VISUAL DIFF COMPARE ================= */}
+        {activeSegment === 'compare' && (
+          <div className="space-y-3">
+            <div className="rounded-lg border border-stone-200 bg-white overflow-hidden">
+              <div className="border-b border-stone-200 bg-stone-50 px-3.5 py-3 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Diff className="h-4 w-4 text-indigo-600" />
-                    <h3 className="font-editorial text-base font-semibold text-stone-900">
-                      Visual Profile Diff
-                    </h3>
-                  </div>
                   <div className="inline-flex rounded-md border border-stone-200 bg-white p-0.5">
                     <button
                       type="button"
-                      onClick={() => setDiffMode('vs-main')}
+                      onClick={() => {
+                        setDiffMode('vs-main');
+                        setExpandedDiffKeys({});
+                      }}
                       className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
                         diffMode === 'vs-main'
-                          ? 'bg-slate-900 text-white'
+                          ? 'bg-stone-900 text-white'
                           : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
-                      Active vs main
+                      Active vs Master
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDiffMode('commits')}
+                      onClick={() => {
+                        setDiffMode('commits');
+                        setExpandedDiffKeys({});
+                      }}
                       className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
                         diffMode === 'commits'
-                          ? 'bg-slate-900 text-white'
+                          ? 'bg-stone-900 text-white'
                           : 'text-stone-600 hover:text-stone-900'
                       }`}
                     >
-                      Compare Any 2 Commits
+                      2 Snapshots
                     </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-code text-emerald-800 ring-1 ring-emerald-200">
+                      +{diffSummary.added}
+                    </span>
+                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-code text-[#3730A3] ring-1 ring-indigo-200">
+                      ~{diffSummary.modified}
+                    </span>
+                    <span className="rounded-full bg-red-50 px-2 py-0.5 font-code text-red-700 ring-1 ring-red-200">
+                      -{diffSummary.removed}
+                    </span>
                   </div>
                 </div>
 
                 {diffMode === 'commits' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-11 gap-2 items-center">
-                    <select
-                      aria-label="Base commit"
-                      value={effectiveBaseCommit?.commitId ?? ''}
-                      onChange={(e) => setBaseCommitId(e.target.value)}
-                      className="sm:col-span-5 rounded border border-stone-200 bg-white px-2 py-1.5 font-code text-[11px] text-stone-800"
-                    >
-                      {sortedCommits.map((c) => (
-                        <option key={c.commitId} value={c.commitId}>
-                          {shortSha(c.commitId)} [{c.branchId}] {c.message}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="sm:col-span-1 flex justify-center text-stone-400">
-                      <ArrowRight className="h-3.5 w-3.5" />
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                        Base Snapshot
+                      </label>
+                      <select
+                        aria-label="Base snapshot"
+                        value={effectiveBaseCommit?.commitId ?? ''}
+                        onChange={(e) => setBaseCommitId(e.target.value)}
+                        className={INPUT_CLS + ' font-code text-[11px]'}
+                      >
+                        {sortedCommits.map((c) => (
+                          <option key={c.commitId} value={c.commitId}>
+                            {shortSha(c.commitId)} [{c.branchId}] {c.message}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <select
-                      aria-label="Target commit"
-                      value={effectiveTargetCommit?.commitId ?? ''}
-                      onChange={(e) => setTargetCommitId(e.target.value)}
-                      className="sm:col-span-5 rounded border border-stone-200 bg-white px-2 py-1.5 font-code text-[11px] text-stone-800"
-                    >
-                      {sortedCommits.map((c) => (
-                        <option key={c.commitId} value={c.commitId}>
-                          {shortSha(c.commitId)} [{c.branchId}] {c.message}
-                        </option>
-                      ))}
-                    </select>
+                    <div>
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                        Compared Snapshot
+                      </label>
+                      <select
+                        aria-label="Compared snapshot"
+                        value={effectiveTargetCommit?.commitId ?? ''}
+                        onChange={(e) => setTargetCommitId(e.target.value)}
+                        className={INPUT_CLS + ' font-code text-[11px]'}
+                      >
+                        {sortedCommits.map((c) => (
+                          <option key={c.commitId} value={c.commitId}>
+                            {shortSha(c.commitId)} [{c.branchId}] {c.message}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 )}
-
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-code text-emerald-700 ring-1 ring-emerald-200">
-                    +{diffSummary.added} added
-                  </span>
-                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-code text-indigo-700 ring-1 ring-indigo-200">
-                    ~{diffSummary.modified} modified
-                  </span>
-                  <span className="rounded-full bg-rose-50 px-2 py-0.5 font-code text-rose-700 ring-1 ring-rose-200">
-                    -{diffSummary.removed} removed
-                  </span>
-                </div>
               </div>
 
-              <div className="divide-y divide-stone-100">
+              <div className="divide-y divide-stone-200">
                 {diffEntries.length === 0 ? (
                   <div className="px-4 py-8 text-center text-xs text-stone-500">
                     {diffMode === 'vs-main' && activeBranch.isMain
-                      ? 'You are viewing main. Switch to a tailored branch or select "Compare Any 2 Commits" to inspect diffs.'
-                      : 'No structural differences found between the selected snapshots.'}
+                      ? 'You are on the master profile. Switch to a tailored branch or choose "2 Snapshots" to compare versions.'
+                      : 'No differences found between these snapshots.'}
                   </div>
                 ) : (
                   diffEntries.map((entry) => {
                     const key = `${entry.section}:${entry.itemId}:${entry.status}`;
-                    const expanded = expandedDiffKeys[key] ?? true;
-                    const statusBadge =
+                    const expanded = expandedDiffKeys[key] ?? false;
+                    const statusMeta =
                       entry.status === 'added'
-                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                        : entry.status === 'removed'
-                          ? 'bg-rose-50 text-rose-700 ring-rose-200'
-                          : 'bg-indigo-50 text-indigo-700 ring-indigo-200';
-                    return (
-                      <div key={key} className="p-3.5 space-y-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedDiffKeys((prev) => ({ ...prev, [key]: !expanded }))
+                        ? {
+                            label: 'Added',
+                            cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
                           }
-                          className="w-full flex items-center justify-between gap-2 text-left"
-                        >
-                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        : entry.status === 'removed'
+                          ? {
+                              label: 'Removed',
+                              cls: 'bg-red-50 text-red-700 ring-red-200',
+                            }
+                          : {
+                              label: 'Edited',
+                              cls: 'bg-indigo-50 text-[#3730A3] ring-indigo-200',
+                            };
+                    const sectionLabel = SECTION_LABELS[entry.section] ?? entry.section;
+
+                    return (
+                      <div key={key} className="px-3.5 py-2.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() =>
+                              setExpandedDiffKeys((prev) => ({ ...prev, [key]: !expanded }))
+                            }
+                            className="flex flex-1 min-w-0 items-start gap-2 text-left"
+                          >
                             {expanded ? (
-                              <ChevronDown className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                              <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-500" />
                             ) : (
-                              <ChevronRight className="h-3.5 w-3.5 text-stone-400 shrink-0" />
+                              <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-500" />
                             )}
-                            <span
-                              className={`rounded-full px-2 py-0.5 font-code text-[10px] font-medium uppercase ring-1 ${statusBadge}`}
-                            >
-                              {entry.status}
-                            </span>
-                            <span className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[10px] text-stone-600">
-                              {entry.section}
-                            </span>
-                            <span className="truncate text-xs font-semibold text-stone-900">
-                              {entry.label}
-                            </span>
-                          </div>
-                          {entry.changedFields && entry.changedFields.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {entry.changedFields.map((field) => (
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
-                                  key={field}
-                                  className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[10px] text-stone-600"
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${statusMeta.cls}`}
                                 >
-                                  {field}
+                                  {statusMeta.label}
                                 </span>
-                              ))}
+                                <span className="text-[11px] font-medium text-stone-500">
+                                  {sectionLabel}
+                                </span>
+                              </div>
+                              <p className="truncate text-xs font-semibold text-stone-900">
+                                {entry.label}
+                              </p>
+                              {entry.changedFields && entry.changedFields.length > 0 && (
+                                <p className="text-[11px] text-stone-500">
+                                  Changed: {entry.changedFields.map(humanizeFieldKey).join(', ')}
+                                </p>
+                              )}
                             </div>
+                          </button>
+
+                          {expanded && (
+                            <button
+                              type="button"
+                              title="Expand side-by-side wide view"
+                              onClick={() => setWideDiffEntry(entry)}
+                              className="shrink-0 rounded p-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                            >
+                              <Maximize2 className="h-3.5 w-3.5" />
+                            </button>
                           )}
-                        </button>
+                        </div>
 
                         {expanded && (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pl-5">
+                          <div className="pl-5 space-y-2">
                             {entry.before !== undefined && (
-                              <div className="rounded-md border border-rose-200/80 bg-rose-50/40 p-2.5">
-                                <div className="font-code text-[10px] uppercase tracking-wider text-rose-700 mb-1">
-                                  Before ({diffMode === 'vs-main' ? 'main' : shortSha(effectiveBaseCommit?.commitId ?? '')})
+                              <div className="rounded-md bg-red-50/70 border-l-2 border-red-400 px-3 py-2 space-y-1">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-red-800">
+                                  Before ({diffMode === 'vs-main' ? 'Master' : shortSha(effectiveBaseCommit?.commitId ?? '')})
                                 </div>
-                                <pre className="whitespace-pre-wrap break-words font-code text-[11px] leading-relaxed text-stone-700 max-h-48 overflow-y-auto">
-                                  {formatDiffValue(entry.before)}
-                                </pre>
+                                <ReadableValueBlock value={entry.before} />
                               </div>
                             )}
                             {entry.after !== undefined && (
-                              <div className="rounded-md border border-emerald-200/80 bg-emerald-50/40 p-2.5">
-                                <div className="font-code text-[10px] uppercase tracking-wider text-emerald-700 mb-1">
-                                  After ({diffMode === 'vs-main' ? activeBranch.branchId : shortSha(effectiveTargetCommit?.commitId ?? '')})
+                              <div className="rounded-md bg-emerald-50/70 border-l-2 border-emerald-500 px-3 py-2 space-y-1">
+                                <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">
+                                  After ({diffMode === 'vs-main' ? activeBranch.name : shortSha(effectiveTargetCommit?.commitId ?? '')})
                                 </div>
-                                <pre className="whitespace-pre-wrap break-words font-code text-[11px] leading-relaxed text-stone-800 max-h-48 overflow-y-auto">
-                                  {formatDiffValue(entry.after)}
-                                </pre>
+                                <ReadableValueBlock value={entry.after} />
                               </div>
                             )}
                           </div>
@@ -749,135 +915,57 @@ export function VersioningPanel({
                 )}
               </div>
             </div>
+          </div>
+        )}
 
-            {/* Commit History Timeline */}
-            <div className="rounded-lg border border-stone-200 bg-white overflow-hidden">
-              <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50/70 px-4 py-2.5">
-                <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-stone-500" />
-                  <h3 className="font-editorial text-base font-semibold text-stone-900">
-                    Commit Timeline ({displayedHistory.length})
-                  </h3>
-                </div>
-                <label className="inline-flex items-center gap-1.5 text-xs text-stone-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showAllBranchesHistory}
-                    onChange={(e) => setShowAllBranchesHistory(e.target.checked)}
-                    className="rounded border-stone-300 text-indigo-600"
-                  />
-                  All branches
-                </label>
-              </div>
-              <div className="divide-y divide-stone-100">
-                {displayedHistory.length === 0 ? (
-                  <p className="px-4 py-6 text-center text-xs text-stone-500">
-                    No commits recorded yet for this branch.
-                  </p>
-                ) : (
-                  displayedHistory.map((cmt) => {
-                    const isHead = cmt.commitId === activeBranch.headCommitId;
-                    return (
-                      <div
-                        key={cmt.commitId}
-                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-stone-50/60"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-code text-xs font-semibold text-indigo-700">
-                              {shortSha(cmt.commitId)}
-                            </span>
-                            <span className="text-xs font-medium text-stone-900">
-                              {cmt.message}
-                            </span>
-                            {isHead && (
-                              <span className="rounded-full bg-emerald-50 px-1.5 py-0.2 font-code text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                                HEAD
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] text-stone-500">
-                            <span className="font-code text-[10px]">{cmt.branchId}</span>
-                            <span>·</span>
-                            <span>{formatTimestamp(cmt.createdAt)}</span>
-                            <span>·</span>
-                            <span className="font-code text-[10px]">{cmt.templateId}</span>
-                            <span>·</span>
-                            <span className="uppercase text-[10px]">{cmt.locale}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDiffMode('commits');
-                              setBaseCommitId(cmt.commitId);
-                            }}
-                            className={`rounded border px-2 py-0.5 font-code text-[10px] transition ${
-                              diffMode === 'commits' &&
-                              effectiveBaseCommit?.commitId === cmt.commitId
-                                ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-semibold'
-                                : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100'
-                            }`}
-                          >
-                            Set Base
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDiffMode('commits');
-                              setTargetCommitId(cmt.commitId);
-                            }}
-                            className={`rounded border px-2 py-0.5 font-code text-[10px] transition ${
-                              diffMode === 'commits' &&
-                              effectiveTargetCommit?.commitId === cmt.commitId
-                                ? 'border-slate-800 bg-slate-900 text-white font-semibold'
-                                : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100'
-                            }`}
-                          >
-                            Set Target
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          </>
-        ) : (
-          /* ================= SELECTIVE PULL / CHERRY-PICK FROM MAIN ================= */
+        {/* ================= 3. SELECTIVE PULL FROM MASTER ================= */}
+        {activeSegment === 'pull' && (
           <div className="space-y-3">
             {pullSuccessNotice && (
-              <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-                <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
+              >
+                <Check className="h-4 w-4 text-emerald-700 shrink-0" />
                 <span>{pullSuccessNotice}</span>
               </div>
             )}
 
             {activeBranch.isMain ? (
-              <div className="rounded-lg border border-stone-200 bg-white p-6 text-center space-y-2">
-                <GitMerge className="mx-auto h-7 w-7 text-stone-400" />
-                <h3 className="font-editorial text-base font-semibold text-stone-900">
-                  You are on the canonical <span className="font-code">main</span> branch
-                </h3>
-                <p className="mx-auto max-w-md text-xs text-stone-500 leading-relaxed">
-                  Selective Pull lets you cherry-pick newly added or updated roles, publications, or
-                  skills from <span className="font-code">main</span> into a tailored variant branch
-                  without clobbering custom rewrites. Select or fork a tailored branch above to pull
-                  updates.
-                </p>
+              <div className="rounded-lg border border-stone-200 bg-white p-6 text-center space-y-3">
+                <GitMerge className="mx-auto h-6 w-6 text-stone-500" />
+                <div className="space-y-1">
+                  <h3 className="font-editorial text-base font-semibold text-stone-900">
+                    You are on the Master Profile
+                  </h3>
+                  <p className="text-xs text-stone-600 leading-relaxed">
+                    Selective Pull lets you cherry-pick new roles, papers, or skills from your
+                    master profile into a tailored branch without overwriting custom rewrites.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForkSourceId(activeBranch.branchId);
+                    setShowForkForm(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Fork a Tailored Branch
+                </button>
               </div>
             ) : (
               <div className="rounded-lg border border-stone-200 bg-white overflow-hidden">
-                <div className="border-b border-stone-200 bg-stone-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="border-b border-stone-200 bg-stone-50 px-3.5 py-3 space-y-2">
                   <div>
-                    <h3 className="font-editorial text-base font-semibold text-stone-900">
-                      Cherry-Pick Updates from <span className="font-code">main</span> →{' '}
-                      <span className="font-code text-indigo-700">{activeBranch.branchId}</span>
+                    <h3 className="text-xs font-semibold text-stone-900">
+                      Pull Updates from Master
                     </h3>
-                    <p className="text-xs text-stone-500">
-                      Choose exact items to pull. Unchecked tailored edits remain untouched.
+                    <p className="text-[11px] text-stone-600">
+                      Pick exact items to bring into{' '}
+                      <span className="font-code text-stone-800">{activeBranch.branchId}</span>.
+                      Unchecked tailored edits stay untouched.
                     </p>
                   </div>
                   {pullCandidates.length > 0 && (
@@ -885,21 +973,21 @@ export function VersioningPanel({
                       <button
                         type="button"
                         onClick={selectSafePullCandidates}
-                        className="rounded border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                        className="rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
                       >
-                        Select Non-Conflicting
+                        Select Safe
                       </button>
                       <button
                         type="button"
                         onClick={selectAllPullCandidates}
-                        className="rounded border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                        className="rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100"
                       >
                         Select All
                       </button>
                       <button
                         type="button"
                         onClick={() => setSelectedPullKeys({})}
-                        className="rounded border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-500 hover:bg-stone-50"
+                        className="rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100"
                       >
                         Clear
                       </button>
@@ -909,47 +997,44 @@ export function VersioningPanel({
 
                 {pullCandidates.length === 0 ? (
                   <div className="px-4 py-8 text-center space-y-1.5">
-                    <Sparkles className="mx-auto h-5 w-5 text-emerald-500" />
-                    <p className="text-xs font-medium text-stone-800">
-                      This branch is up to date with <span className="font-code">main</span>!
+                    <Sparkles className="mx-auto h-5 w-5 text-emerald-700" />
+                    <p className="text-xs font-medium text-stone-900">
+                      Up to date with Master
                     </p>
                     <p className="text-[11px] text-stone-500">
-                      New entries or edits added to <span className="font-code">main</span> will appear
-                      here for selective cherry-picking.
+                      New or updated items in your master profile will appear here for cherry-picking.
                     </p>
                   </div>
                 ) : (
                   <>
-                    <div className="divide-y divide-stone-100">
+                    <div className="divide-y divide-stone-200">
                       {pullCandidates.map((cand) => {
                         const key = candidateKey(cand);
                         const checked = Boolean(selectedPullKeys[key]);
                         const expanded = Boolean(expandedPullKeys[key]);
+                        const sectionLabel = SECTION_LABELS[cand.section] ?? cand.section;
 
                         const badgeStyle =
                           cand.changeType === 'new_in_main'
                             ? {
                                 cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
-                                label: 'new_in_main',
-                                desc: 'New in main',
+                                desc: 'New in Master',
                               }
                             : cand.changeType === 'updated_in_main'
                               ? {
-                                  cls: 'bg-indigo-50 text-indigo-800 ring-indigo-200',
-                                  label: 'updated_in_main',
-                                  desc: 'Updated in main',
+                                  cls: 'bg-indigo-50 text-[#3730A3] ring-indigo-200',
+                                  desc: 'Updated in Master',
                                 }
                               : {
                                   cls: 'bg-amber-50 text-amber-900 ring-amber-300',
-                                  label: 'conflict',
-                                  desc: 'Conflict — edited in both',
+                                  desc: 'Edited in Both',
                                 };
 
                         return (
                           <div
                             key={key}
-                            className={`p-3.5 space-y-2 transition ${
-                              checked ? 'bg-indigo-50/30' : 'bg-white'
+                            className={`px-3.5 py-3 space-y-2.5 transition ${
+                              checked ? 'bg-indigo-50/40' : 'bg-white'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -958,18 +1043,14 @@ export function VersioningPanel({
                                   type="checkbox"
                                   checked={checked}
                                   onChange={() => togglePullKey(key)}
-                                  className="mt-0.5 rounded border-stone-300 text-indigo-600 focus:ring-indigo-500"
+                                  className="mt-0.5 rounded border-stone-300 text-[#3730A3] focus:ring-[#3730A3]"
                                 />
                                 <div className="min-w-0 flex-1 space-y-1">
                                   <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[10px] text-stone-600">
-                                      {cand.section}
-                                    </span>
-                                    <span className="text-xs font-semibold text-stone-900">
-                                      {cand.label}
+                                    <span className="text-[11px] font-medium text-stone-500">
+                                      {sectionLabel}
                                     </span>
                                     <span
-                                      title={badgeStyle.label}
                                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${badgeStyle.cls}`}
                                     >
                                       {cand.changeType === 'conflict' && (
@@ -978,43 +1059,41 @@ export function VersioningPanel({
                                       {badgeStyle.desc}
                                     </span>
                                   </div>
-                                  <p className="font-code text-[10px] text-stone-400">
-                                    id: {cand.itemId}
+                                  <p className="text-xs font-semibold text-stone-900 break-words">
+                                    {cand.label}
                                   </p>
                                 </div>
                               </label>
+
                               <button
                                 type="button"
+                                aria-expanded={expanded}
                                 onClick={() =>
                                   setExpandedPullKeys((prev) => ({
                                     ...prev,
                                     [key]: !expanded,
                                   }))
                                 }
-                                className="rounded border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-50 shrink-0"
+                                className="shrink-0 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
                               >
-                                {expanded ? 'Hide diff' : 'Inspect'}
+                                {expanded ? 'Hide' : 'Compare'}
                               </button>
                             </div>
 
                             {expanded && (
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pl-6">
-                                <div className="rounded-md border border-emerald-200/80 bg-emerald-50/40 p-2.5">
-                                  <div className="font-code text-[10px] uppercase text-emerald-700 mb-1">
-                                    Incoming from main
+                              <div className="pl-6 space-y-2">
+                                <div className="rounded-md bg-emerald-50/70 border-l-2 border-emerald-500 px-3 py-2 space-y-1">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">
+                                    Incoming from Master
                                   </div>
-                                  <pre className="whitespace-pre-wrap break-words font-code text-[11px] text-stone-800 max-h-44 overflow-y-auto">
-                                    {formatDiffValue(cand.mainValue)}
-                                  </pre>
+                                  <ReadableValueBlock value={cand.mainValue} />
                                 </div>
                                 {cand.branchValue !== undefined && (
-                                  <div className="rounded-md border border-stone-200 bg-stone-50 p-2.5">
-                                    <div className="font-code text-[10px] uppercase text-stone-600 mb-1">
-                                      Current in {activeBranch.branchId}
+                                  <div className="rounded-md bg-stone-50 border-l-2 border-stone-300 px-3 py-2 space-y-1">
+                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-600">
+                                      Current in {activeBranch.name}
                                     </div>
-                                    <pre className="whitespace-pre-wrap break-words font-code text-[11px] text-stone-700 max-h-44 overflow-y-auto">
-                                      {formatDiffValue(cand.branchValue)}
-                                    </pre>
+                                    <ReadableValueBlock value={cand.branchValue} />
                                   </div>
                                 )}
                               </div>
@@ -1024,19 +1103,19 @@ export function VersioningPanel({
                       })}
                     </div>
 
-                    <div className="flex items-center justify-between border-t border-stone-200 bg-stone-50 px-4 py-3">
-                      <span className="text-xs text-stone-600">
+                    <div className="flex items-center justify-between gap-2 border-t border-stone-200 bg-stone-50 px-3.5 py-3">
+                      <span className="text-xs text-stone-600 tabular-nums">
                         <strong className="text-stone-900">{chosenPullCandidates.length}</strong> of{' '}
-                        {pullCandidates.length} updates selected
+                        {pullCandidates.length} selected
                       </span>
                       <button
                         type="button"
                         disabled={chosenPullCandidates.length === 0}
                         onClick={handleExecutePull}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] disabled:opacity-40 transition"
                       >
                         <GitPullRequest className="h-3.5 w-3.5" />
-                        Pull Selected ({chosenPullCandidates.length})
+                        Pull Selected Updates
                       </button>
                     </div>
                   </>
@@ -1046,6 +1125,56 @@ export function VersioningPanel({
           </div>
         )}
       </div>
+
+      {/* Optional Wide Side-by-Side Diff Modal */}
+      {wideDiffEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wide-diff-title"
+          onClick={() => setWideDiffEntry(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/35 p-4 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-xl border border-stone-200 bg-white shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3.5">
+              <div>
+                <h3 id="wide-diff-title" className="font-editorial text-lg font-semibold text-stone-900">
+                  {wideDiffEntry.label}
+                </h3>
+                <p className="text-xs text-stone-500">
+                  {SECTION_LABELS[wideDiffEntry.section] ?? wideDiffEntry.section} ·{' '}
+                  {wideDiffEntry.status}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close wide comparison"
+                onClick={() => setWideDiffEntry(null)}
+                className="rounded-md p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-stone-200 max-h-[70vh] overflow-y-auto">
+              <div className="p-4 bg-red-50/30 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
+                  Before ({diffMode === 'vs-main' ? 'Master' : shortSha(effectiveBaseCommit?.commitId ?? '')})
+                </div>
+                <ReadableValueBlock value={wideDiffEntry.before} />
+              </div>
+              <div className="p-4 bg-emerald-50/30 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">
+                  After ({diffMode === 'vs-main' ? activeBranch.name : shortSha(effectiveTargetCommit?.commitId ?? '')})
+                </div>
+                <ReadableValueBlock value={wideDiffEntry.after} />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,19 +4,16 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
-  Eye,
-  EyeOff,
+  ChevronRight,
   FileUp,
+  GitBranch,
   KeyRound,
   Loader2,
   Lock,
   MessageSquare,
   Send,
-  ShieldCheck,
   Sparkles,
   Target,
-  Trash2,
   Unlock,
   Wand2,
 } from 'lucide-react';
@@ -26,14 +23,10 @@ import type {
   CareerProfile,
   TailoringProposal,
 } from '../../types/career';
-import { DEFAULT_MODELS } from '../../ai/providers';
 import {
   clearSessionConfig,
-  deleteEncryptedVault,
   getSessionConfig,
   hasEncryptedVault,
-  saveEncryptedConfig,
-  setSessionConfig,
   unlockEncryptedConfig,
 } from '../../ai/vault';
 import {
@@ -49,10 +42,18 @@ export interface AiAssistantPanelProps {
   activeProfile: CareerProfile;
   onApplyParsedProfile: (profile: CareerProfile) => void;
   onApplyTailoredProfile: (profile: CareerProfile, commitMsg: string) => void;
+  /** Optional fork action for JD Tailoring ("Fork to New Branch") */
+  onForkTailoredProfile?: (profile: CareerProfile, commitMsg: string) => void;
   onApplyGuidedPatch: (patch: Partial<CareerProfile>) => void;
+  /** Optional initial mode ('tailor' in Editor AI drawer, 'import' in Hub Import modal) */
+  initialMode?: 'tailor' | 'import' | 'guided';
+  /** Restrict visible modes (e.g., ['import'] in Hub Import modal hides Tailor & Guided tabs) */
+  allowedModes?: Array<'tailor' | 'import' | 'guided'>;
+  /** Navigate to /settings/ai to configure or manage the BYOK Key Vault */
+  onOpenAiSettings?: () => void;
 }
 
-type AiSubTab = 'import' | 'guided' | 'tailor';
+type AiMode = 'tailor' | 'import' | 'guided';
 
 interface GuidedTurn {
   id: string;
@@ -62,71 +63,125 @@ interface GuidedTurn {
   patchApplied?: boolean;
 }
 
+const ALL_MODES: AiMode[] = ['tailor', 'import', 'guided'];
+
 const PROVIDER_LABELS: Record<AIProviderId, string> = {
   openai: 'OpenAI',
-  anthropic: 'Anthropic (Claude)',
+  anthropic: 'Anthropic',
   gemini: 'Google Gemini',
-  custom: 'Custom OpenAI-Compatible',
+  custom: 'Custom Provider',
 };
 
 const DEFAULT_GUIDED_TOPIC = {
   id: 'work',
-  label: 'Work Experience',
+  label: 'Experience',
   starter:
-    'Tell me about a recent role or major project you led—what problem did you solve, what tech did you use, and what measurable impact did it achieve?',
+    'Tell me about a recent role or major project you led—what problem did you solve, what tools did you use, and what measurable impact did it achieve?',
 } as const;
 
 const GUIDED_TOPICS = [
   DEFAULT_GUIDED_TOPIC,
   {
     id: 'publications',
-    label: 'Publications & Research',
+    label: 'Publications',
     starter:
       'Share a paper, preprint, or thesis milestone you want to add—include title, co-authors, venue/year, and key contribution.',
   },
   {
     id: 'projects',
-    label: 'Projects & Open Source',
+    label: 'Projects',
     starter:
       'Describe an open-source library, prototype, or side project you built, including links, architecture highlights, or adoption numbers.',
   },
   {
     id: 'basics',
-    label: 'Summary & Positioning',
+    label: 'Summary',
     starter:
       'How would you describe your core technical identity and target roles in 2–3 sentences?',
   },
   {
     id: 'education',
-    label: 'Education & Honors',
+    label: 'Education',
     starter:
       'Share a degree, thesis topic, advisor, or fellowship/award you want structured cleanly into your profile.',
   },
 ];
 
 const INPUT_CLS =
-  'w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 transition';
+  'w-full rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-[#3730A3] focus:outline-none focus:ring-2 focus:ring-[#3730A3]/15 transition';
+
+function summarizePatchPlainEnglish(patch: Partial<CareerProfile>): string[] {
+  const lines: string[] = [];
+  if (patch.basics) {
+    const parts: string[] = [];
+    if (patch.basics.name) parts.push(`name (${patch.basics.name})`);
+    if (patch.basics.label) parts.push('headline');
+    if (patch.basics.summary) parts.push('summary');
+    lines.push(parts.length > 0 ? `Updates basics: ${parts.join(', ')}` : 'Updates basics details');
+  }
+  const arrayLabels: Array<[keyof CareerProfile, string]> = [
+    ['work', 'experience role'],
+    ['education', 'education entry'],
+    ['projects', 'project'],
+    ['skills', 'skill group'],
+    ['publications', 'publication'],
+    ['grants', 'grant'],
+    ['teaching', 'course'],
+    ['talks', 'talk'],
+    ['patents', 'patent'],
+    ['awards', 'award'],
+    ['certificates', 'certificate'],
+    ['volunteer', 'volunteer role'],
+    ['languages', 'language'],
+    ['interests', 'interest'],
+    ['references', 'reference'],
+    ['service', 'service entry'],
+    ['advising', 'advising entry'],
+  ];
+  for (const [key, singular] of arrayLabels) {
+    const val = patch[key];
+    if (Array.isArray(val) && val.length > 0) {
+      lines.push(`Adds ${val.length} ${singular}${val.length === 1 ? '' : 's'}`);
+    }
+  }
+  return lines.length > 0 ? lines : ['Updates profile fields'];
+}
 
 export function AiAssistantPanel({
   masterProfile,
   activeProfile,
   onApplyParsedProfile,
   onApplyTailoredProfile,
+  onForkTailoredProfile,
   onApplyGuidedPatch,
+  initialMode,
+  allowedModes,
+  onOpenAiSettings,
 }: AiAssistantPanelProps) {
-  const [subTab, setSubTab] = useState<AiSubTab>('tailor');
+  const effectiveModes = useMemo<AiMode[]>(() => {
+    if (allowedModes && allowedModes.length > 0) return allowedModes;
+    return ALL_MODES;
+  }, [allowedModes]);
 
-  // --- BYOK Key Vault State ---
-  const [vaultExpanded, setVaultExpanded] = useState(true);
-  const [provider, setProvider] = useState<AIProviderId>('openai');
-  const [model, setModel] = useState<string>(DEFAULT_MODELS.openai);
-  const [apiKey, setApiKey] = useState<string>('');
-  const [baseUrl, setBaseUrl] = useState<string>('');
-  const [showKey, setShowKey] = useState(false);
+  const resolvedInitialMode: AiMode =
+    initialMode && effectiveModes.includes(initialMode)
+      ? initialMode
+      : effectiveModes[0] ?? 'tailor';
 
-  const [storageMode, setStorageMode] = useState<'session' | 'encrypted'>('session');
-  const [vaultPassphrase, setVaultPassphrase] = useState('');
-  const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  const [subTab, setSubTab] = useState<AiMode>(resolvedInitialMode);
+
+  useEffect(() => {
+    if (initialMode && effectiveModes.includes(initialMode)) {
+      setSubTab(initialMode);
+    } else if (!effectiveModes.includes(subTab)) {
+      setSubTab(effectiveModes[0] ?? 'tailor');
+    }
+  }, [initialMode, effectiveModes, subTab]);
+
+  // --- Compact Shared BYOK Vault State ---
+  const [sessionConfig, setLocalSessionConfig] = useState<AIProviderConfig | null>(() =>
+    getSessionConfig()
+  );
   const [vaultExists, setVaultExists] = useState<boolean>(() => {
     try {
       return hasEncryptedVault();
@@ -134,25 +189,30 @@ export function AiAssistantPanel({
       return false;
     }
   });
-  const [sessionActive, setSessionActive] = useState<boolean>(false);
-  const [vaultStatus, setVaultStatus] = useState<string | null>(null);
-  const [vaultError, setVaultError] = useState<string | null>(null);
-  const [vaultBusy, setVaultBusy] = useState(false);
+  const [unlockPassphrase, setUnlockPassphrase] = useState('');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
 
-  // Sync existing session config on mount
+  // Sync shared vault state on mount and focus
   useEffect(() => {
-    const existing = getSessionConfig();
-    if (existing) {
-      setProvider(existing.provider);
-      setModel(existing.model);
-      setApiKey(existing.apiKey);
-      setBaseUrl(existing.baseUrl ?? '');
-      setSessionActive(true);
-      setVaultExpanded(false);
+    function syncVaultState() {
+      setLocalSessionConfig(getSessionConfig());
+      try {
+        setVaultExists(hasEncryptedVault());
+      } catch {
+        setVaultExists(false);
+      }
     }
+    syncVaultState();
+    window.addEventListener('focus', syncVaultState);
+    window.addEventListener('storage', syncVaultState);
+    return () => {
+      window.removeEventListener('focus', syncVaultState);
+      window.removeEventListener('storage', syncVaultState);
+    };
   }, []);
 
-  // --- Sub-tab 1: Resume Import / Parser ---
+  // --- Mode 1: Resume Import / Parser ---
   const [rawResumeText, setRawResumeText] = useState('');
   const [extractingPdf, setExtractingPdf] = useState(false);
   const [parsingResume, setParsingResume] = useState(false);
@@ -161,9 +221,10 @@ export function AiAssistantPanel({
     profile: CareerProfile;
     warnings: string[];
   } | null>(null);
+  const [showParsedJson, setShowParsedJson] = useState(false);
   const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // --- Sub-tab 2: Guided Builder ---
+  // --- Mode 2: Guided Coach ---
   const [guidedTopic, setGuidedTopic] = useState<string>(DEFAULT_GUIDED_TOPIC.id);
   const [guidedTurns, setGuidedTurns] = useState<GuidedTurn[]>([
     {
@@ -172,11 +233,12 @@ export function AiAssistantPanel({
       text: DEFAULT_GUIDED_TOPIC.starter,
     },
   ]);
+  const [expandedPatchJson, setExpandedPatchJson] = useState<Record<string, boolean>>({});
   const [guidedInput, setGuidedInput] = useState('');
   const [guidedBusy, setGuidedBusy] = useState(false);
   const [guidedError, setGuidedError] = useState<string | null>(null);
 
-  // --- Sub-tab 3: Grounded JD Tailoring ---
+  // --- Mode 3: Grounded JD Tailoring ---
   const [jdText, setJdText] = useState('');
   const [tailorBusy, setTailorBusy] = useState(false);
   const [tailorError, setTailorError] = useState<string | null>(null);
@@ -190,114 +252,31 @@ export function AiAssistantPanel({
     if (stored && (stored.apiKey.trim() || stored.provider === 'custom')) {
       return stored;
     }
-    if (apiKey.trim() || (provider === 'custom' && baseUrl.trim())) {
-      const cfg: AIProviderConfig = {
-        provider,
-        model: model.trim() || DEFAULT_MODELS[provider],
-        apiKey: apiKey.trim(),
-        ...(provider === 'custom' && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-      };
-      setSessionConfig(cfg);
-      setSessionActive(true);
-      return cfg;
+    if (vaultExists) {
+      throw new Error('Unlock your saved AI key above using your vault passphrase to continue.');
     }
-    setVaultExpanded(true);
-    throw new Error(
-      'Please configure your BYOK provider API key in the Key Vault Bar above (keys stay strictly in your browser).'
-    );
-  }
-
-  function handleProviderChange(nextProvider: AIProviderId) {
-    setProvider(nextProvider);
-    setModel(DEFAULT_MODELS[nextProvider]);
-    setVaultError(null);
-  }
-
-  async function handleSaveVaultConfig(e: React.FormEvent) {
-    e.preventDefault();
-    setVaultError(null);
-    setVaultStatus(null);
-
-    if (provider !== 'custom' && !apiKey.trim()) {
-      setVaultError(`Enter an API key for ${PROVIDER_LABELS[provider]}.`);
-      return;
-    }
-    if (provider === 'custom' && !baseUrl.trim()) {
-      setVaultError('Enter a Custom Base URL (e.g., https://openrouter.ai/api/v1).');
-      return;
-    }
-
-    const cfg: AIProviderConfig = {
-      provider,
-      model: model.trim() || DEFAULT_MODELS[provider],
-      apiKey: apiKey.trim(),
-      ...(provider === 'custom' && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-    };
-
-    if (storageMode === 'session') {
-      setSessionConfig(cfg);
-      setSessionActive(true);
-      setVaultStatus('Saved to browser session memory (automatically cleared on reload).');
-      setVaultExpanded(false);
-      return;
-    }
-
-    if (!vaultPassphrase.trim()) {
-      setVaultError('Enter a passphrase to encrypt your key with WebCrypto AES-GCM.');
-      return;
-    }
-
-    setVaultBusy(true);
-    try {
-      await saveEncryptedConfig(cfg, vaultPassphrase);
-      setVaultExists(true);
-      setSessionActive(true);
-      setVaultPassphrase('');
-      setVaultStatus('Encrypted with AES-GCM (PBKDF2) and stored locally in your browser.');
-      setVaultExpanded(false);
-    } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Failed to encrypt key vault.');
-    } finally {
-      setVaultBusy(false);
-    }
+    throw new Error('Connect an AI API key in Settings first. Keys stay strictly in your browser.');
   }
 
   async function handleUnlockVault(e: React.FormEvent) {
     e.preventDefault();
-    setVaultError(null);
-    setVaultStatus(null);
-    setVaultBusy(true);
+    if (!unlockPassphrase) return;
+    setUnlockError(null);
+    setUnlockBusy(true);
     try {
       const unlocked = await unlockEncryptedConfig(unlockPassphrase);
-      setProvider(unlocked.provider);
-      setModel(unlocked.model);
-      setApiKey(unlocked.apiKey);
-      setBaseUrl(unlocked.baseUrl ?? '');
-      setSessionActive(true);
+      setLocalSessionConfig(unlocked);
       setUnlockPassphrase('');
-      setVaultStatus('Encrypted browser vault unlocked for this session.');
-      setVaultExpanded(false);
     } catch (err) {
-      setVaultError(err instanceof Error ? err.message : 'Unable to unlock vault.');
+      setUnlockError(err instanceof Error ? err.message : 'Incorrect passphrase.');
     } finally {
-      setVaultBusy(false);
+      setUnlockBusy(false);
     }
   }
 
   function handleLockSession() {
     clearSessionConfig();
-    setSessionActive(false);
-    setApiKey('');
-    setVaultStatus('Session memory cleared.');
-  }
-
-  function handleDeleteVault() {
-    deleteEncryptedVault();
-    clearSessionConfig();
-    setVaultExists(false);
-    setSessionActive(false);
-    setApiKey('');
-    setVaultStatus('Encrypted browser vault deleted.');
+    setLocalSessionConfig(null);
   }
 
   // --- Resume Import / Parser Handlers ---
@@ -310,7 +289,9 @@ export function AiAssistantPanel({
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         const extracted = await extractTextFromPdf(file);
         if (!extracted.trim()) {
-          setParseError('No selectable text could be extracted from this PDF. Try pasting text directly.');
+          setParseError(
+            'No selectable text could be extracted from this PDF. Try pasting the resume text directly.'
+          );
         } else {
           setRawResumeText(extracted);
         }
@@ -333,7 +314,7 @@ export function AiAssistantPanel({
     try {
       cfg = getActiveConfigOrThrow();
     } catch (err) {
-      setParseError(err instanceof Error ? err.message : 'Configure API key first.');
+      setParseError(err instanceof Error ? err.message : 'Configure an AI key in Settings first.');
       return;
     }
 
@@ -341,6 +322,7 @@ export function AiAssistantPanel({
     try {
       const res = await parseResumeWithAI(cfg, rawResumeText);
       setParsedResult(res);
+      setShowParsedJson(false);
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'AI resume parsing failed.');
     } finally {
@@ -348,7 +330,7 @@ export function AiAssistantPanel({
     }
   }
 
-  // --- Guided Builder Handlers ---
+  // --- Guided Coach Handlers ---
   function handleSwitchGuidedTopic(topicId: string) {
     setGuidedTopic(topicId);
     const meta = GUIDED_TOPICS.find((t) => t.id === topicId) ?? DEFAULT_GUIDED_TOPIC;
@@ -371,7 +353,7 @@ export function AiAssistantPanel({
     try {
       cfg = getActiveConfigOrThrow();
     } catch (err) {
-      setGuidedError(err instanceof Error ? err.message : 'Configure API key first.');
+      setGuidedError(err instanceof Error ? err.message : 'Configure an AI key in Settings first.');
       return;
     }
 
@@ -394,7 +376,7 @@ export function AiAssistantPanel({
         },
       ]);
     } catch (err) {
-      setGuidedError(err instanceof Error ? err.message : 'Guided builder request failed.');
+      setGuidedError(err instanceof Error ? err.message : 'Guided coach request failed.');
     } finally {
       setGuidedBusy(false);
     }
@@ -417,7 +399,7 @@ export function AiAssistantPanel({
     try {
       cfg = getActiveConfigOrThrow();
     } catch (err) {
-      setTailorError(err instanceof Error ? err.message : 'Configure API key first.');
+      setTailorError(err instanceof Error ? err.message : 'Configure an AI key in Settings first.');
       return;
     }
 
@@ -460,9 +442,9 @@ export function AiAssistantPanel({
     [approvedWorkIds]
   );
 
-  function handleApplyApprovedTailoring() {
-    if (!proposal) return;
-    if (!approveSummary && approvedWorkIdList.length === 0) return;
+  function buildApprovedTailoredResult(): { nextProfile: CareerProfile; msg: string } | null {
+    if (!proposal) return null;
+    if (!approveSummary && approvedWorkIdList.length === 0) return null;
     const nextProfile = applyApprovedTailoring(
       activeProfile,
       proposal,
@@ -472,546 +454,189 @@ export function AiAssistantPanel({
     const msg = `AI-tailored for ${proposal.targetRole} (${approvedWorkIdList.length} role${
       approvedWorkIdList.length === 1 ? '' : 's'
     }${approveSummary ? ' + summary' : ''})`;
-    onApplyTailoredProfile(nextProfile, msg);
-    setTailorAppliedNotice(`Applied approved changes: ${msg}`);
+    return { nextProfile, msg };
+  }
+
+  function handleApplyApprovedTailoring() {
+    const built = buildApprovedTailoredResult();
+    if (!built) return;
+    onApplyTailoredProfile(built.nextProfile, built.msg);
+    setTailorAppliedNotice(`Applied to branch: ${built.msg}`);
+  }
+
+  function handleForkApprovedTailoring() {
+    if (!onForkTailoredProfile) return;
+    const built = buildApprovedTailoredResult();
+    if (!built) return;
+    onForkTailoredProfile(built.nextProfile, built.msg);
+    setTailorAppliedNotice(`Forked new branch: ${built.msg}`);
   }
 
   return (
-    <div className="flex h-full flex-col bg-stone-50 text-stone-900">
-      {/* Header + BYOK Key Vault Bar */}
-      <div className="border-b border-stone-200 bg-white px-4 py-3 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-editorial text-lg font-semibold tracking-tight text-stone-900">
-              Client-Side BYOK AI Workbench
-            </h2>
-            <p className="text-xs text-stone-500">
-              Grounded parsing, guided coaching &amp; provenance-checked JD tailoring
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Keys stay in your browser — never sent to our server
-          </span>
-        </div>
-
-        {/* BYOK Key Vault Bar */}
-        <div className="rounded-lg border border-stone-200 bg-stone-50/80 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <button
-              type="button"
-              onClick={() => setVaultExpanded((v) => !v)}
-              className="flex items-center gap-2 text-left text-xs font-semibold text-stone-800"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
-              <span>BYOK Key Vault</span>
-              {sessionActive ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-code text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
-                  <Unlock className="h-2.5 w-2.5" />
-                  {PROVIDER_LABELS[provider]} · {model || DEFAULT_MODELS[provider]}
+    <div className="flex h-full min-h-0 flex-col bg-stone-50 text-stone-900">
+      {/* Compact 1-Line AI Connection Status Bar + Optional Mode Switcher */}
+      <div className="shrink-0 border-b border-stone-200 bg-white">
+        {/* 1-Line Connection Bar */}
+        <div className="border-b border-stone-200/80 bg-stone-50 px-3.5 py-2.5 space-y-1.5">
+          {sessionConfig ? (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full bg-emerald-600"
+                />
+                <span className="truncate font-medium text-stone-900">
+                  {PROVIDER_LABELS[sessionConfig.provider]}
                 </span>
-              ) : vaultExists ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
-                  <Lock className="h-2.5 w-2.5" /> Encrypted Vault Locked
+                <span className="truncate font-code text-[11px] text-stone-600">
+                  {sessionConfig.model}
                 </span>
-              ) : (
-                <span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[10px] font-medium text-stone-600">
-                  Not Configured
-                </span>
-              )}
-              {vaultExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5 text-stone-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-stone-400" />
-              )}
-            </button>
-
-            <div className="flex items-center gap-1.5">
-              {sessionActive && (
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  title="Clear session key"
                   onClick={handleLockSession}
-                  className="inline-flex items-center gap-1 rounded border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-100"
+                  className="rounded p-1 text-stone-500 hover:bg-stone-200/70 hover:text-stone-900"
                 >
-                  <Lock className="h-3 w-3" /> Lock / Clear Session
+                  <Lock className="h-3.5 w-3.5" />
                 </button>
-              )}
-              {vaultExists && (
-                <button
-                  type="button"
-                  onClick={handleDeleteVault}
-                  className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
-                >
-                  <Trash2 className="h-3 w-3" /> Delete Vault
-                </button>
-              )}
-            </div>
-          </div>
-
-          {vaultExpanded && (
-            <div className="border-t border-stone-200 bg-white p-3.5 space-y-3">
-              {/* Unlock Existing Encrypted Vault Prompt */}
-              {vaultExists && !sessionActive && (
-                <form
-                  onSubmit={handleUnlockVault}
-                  className="rounded-md border border-amber-200 bg-amber-50/60 p-3 space-y-2"
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950">
-                    <Lock className="h-3.5 w-3.5 text-amber-700" />
-                    Unlock Saved Encrypted Key Vault (WebCrypto AES-GCM)
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={unlockPassphrase}
-                      onChange={(e) => setUnlockPassphrase(e.target.value)}
-                      placeholder="Enter your vault passphrase…"
-                      className={INPUT_CLS}
-                    />
-                    <button
-                      type="submit"
-                      disabled={vaultBusy || !unlockPassphrase}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-amber-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-40"
-                    >
-                      <Unlock className="h-3.5 w-3.5" /> Unlock
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Provider & Key Form */}
-              <form onSubmit={handleSaveVaultConfig} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                      Provider
-                    </label>
-                    <select
-                      aria-label="AI Provider"
-                      value={provider}
-                      onChange={(e) => handleProviderChange(e.target.value as AIProviderId)}
-                      className={INPUT_CLS}
-                    >
-                      <option value="openai">OpenAI</option>
-                      <option value="anthropic">Anthropic (Claude)</option>
-                      <option value="gemini">Google Gemini</option>
-                      <option value="custom">Custom OpenAI-Compatible</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                      Model
-                    </label>
-                    <input
-                      type="text"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder={DEFAULT_MODELS[provider]}
-                      className={INPUT_CLS + ' font-code'}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                      API Key
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showKey ? 'text' : 'password'}
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder={provider === 'custom' ? 'Optional for local Ollama' : 'sk-... / AIza...'}
-                        className={INPUT_CLS + ' pr-8 font-code'}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowKey((s) => !s)}
-                        title={showKey ? 'Hide key' : 'Show key'}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
-                      >
-                        {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {provider === 'custom' && (
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                      Custom Base URL (OpenRouter, Ollama, vLLM, etc.)
-                    </label>
-                    <input
-                      type="url"
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      placeholder="https://openrouter.ai/api/v1"
-                      className={INPUT_CLS + ' font-code'}
-                    />
-                  </div>
-                )}
-
-                {/* Storage Mode Toggle */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-stone-200 bg-stone-50 px-3 py-2">
-                  <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="vaultStorageMode"
-                        checked={storageMode === 'session'}
-                        onChange={() => setStorageMode('session')}
-                        className="text-indigo-600"
-                      />
-                      <span className="font-medium text-stone-800">Session Memory (Default)</span>
-                    </label>
-                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="vaultStorageMode"
-                        checked={storageMode === 'encrypted'}
-                        onChange={() => setStorageMode('encrypted')}
-                        className="text-indigo-600"
-                      />
-                      <span className="font-medium text-stone-800">
-                        Save Encrypted to Browser (AES-GCM)
-                      </span>
-                    </label>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={vaultBusy}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    {vaultBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Check className="h-3.5 w-3.5" />
-                    )}
-                    {storageMode === 'encrypted' ? 'Encrypt & Save' : 'Use in Session'}
-                  </button>
-                </div>
-
-                {storageMode === 'encrypted' && (
-                  <div>
-                    <label className="block text-[10px] font-medium uppercase tracking-wider text-stone-500 mb-1">
-                      Encryption Passphrase (PBKDF2 120,000 iterations + AES-GCM 256-bit)
-                    </label>
-                    <input
-                      type="password"
-                      value={vaultPassphrase}
-                      onChange={(e) => setVaultPassphrase(e.target.value)}
-                      placeholder="Choose a strong passphrase to protect your key locally…"
-                      className={INPUT_CLS}
-                    />
-                  </div>
-                )}
-              </form>
-
-              {vaultStatus && (
-                <p className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {vaultStatus}
-                </p>
-              )}
-              {vaultError && (
-                <p role="alert" className="text-xs font-medium text-rose-700 flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {vaultError}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 3 Workflow Sub-Tabs */}
-        <div className="inline-flex flex-wrap rounded-md border border-stone-200 bg-stone-100/80 p-0.5">
-          <button
-            type="button"
-            onClick={() => setSubTab('import')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
-              subTab === 'import'
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            <FileUp className="h-3.5 w-3.5" />
-            Resume Import / Parser
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('guided')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
-              subTab === 'guided'
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            Guided Builder
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('tailor')}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
-              subTab === 'tailor'
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            <Target className="h-3.5 w-3.5" />
-            JD Tailoring (Grounded)
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable Sub-Tab Body */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* ================= 1. RESUME IMPORT / PARSER ================= */}
-        {subTab === 'import' && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-stone-200 bg-white p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-editorial text-base font-semibold text-stone-900">
-                    Upload PDF or Paste Existing Resume
-                  </h3>
-                  <p className="text-xs text-stone-500">
-                    PDF text is extracted locally in your browser before sending directly to your chosen provider.
-                  </p>
-                </div>
-                <div>
-                  <input
-                    ref={pdfFileInputRef}
-                    type="file"
-                    accept=".pdf,.txt,.md,application/pdf,text/plain"
-                    onChange={(e) => void handleResumeFileUpload(e)}
-                    className="hidden"
-                  />
+                {onOpenAiSettings && (
                   <button
                     type="button"
-                    disabled={extractingPdf}
-                    onClick={() => pdfFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                    onClick={onOpenAiSettings}
+                    className="text-[11px] font-medium text-[#3730A3] hover:text-[#312E81]"
                   >
-                    {extractingPdf ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <FileUp className="h-3.5 w-3.5 text-indigo-600" />
-                    )}
-                    {extractingPdf ? 'Extracting PDF text…' : 'Upload PDF / Text'}
+                    Change in Settings →
                   </button>
-                </div>
+                )}
               </div>
-
-              <textarea
-                rows={9}
-                value={rawResumeText}
-                onChange={(e) => setRawResumeText(e.target.value)}
-                placeholder="Paste your resume or CV text here, or upload a PDF above…"
-                className={INPUT_CLS + ' font-code leading-relaxed'}
-              />
-
-              <div className="flex items-center justify-between">
-                <span className="font-code text-[11px] text-stone-400">
-                  {rawResumeText.length.toLocaleString()} chars
-                </span>
-                <button
-                  type="button"
-                  disabled={parsingResume || !rawResumeText.trim()}
-                  onClick={() => void handleParseResume()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
-                >
-                  {parsingResume ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Wand2 className="h-3.5 w-3.5" />
-                  )}
-                  {parsingResume ? 'Parsing into CareerProfile…' : 'Parse with AI'}
-                </button>
-              </div>
-
-              {parseError && (
-                <div
-                  role="alert"
-                  className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-                >
-                  {parseError}
-                </div>
-              )}
             </div>
-
-            {parsedResult && (
-              <div className="rounded-lg border border-emerald-200 bg-white overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/50 px-4 py-3">
-                  <div>
-                    <h4 className="font-editorial text-base font-semibold text-stone-900">
-                      Parsed Preview: {parsedResult.profile.basics.name || 'Unnamed Profile'}
-                    </h4>
-                    <p className="text-xs text-stone-600">
-                      {parsedResult.profile.basics.label || 'Review extracted sections before applying'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onApplyParsedProfile(parsedResult.profile)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
-                  >
-                    <Check className="h-3.5 w-3.5" /> Apply Parsed Profile
-                  </button>
-                </div>
-
-                <div className="p-4 space-y-3">
-                  <div className="flex flex-wrap gap-1.5 text-[11px]">
-                    {[
-                      ['Work', parsedResult.profile.work.length],
-                      ['Education', parsedResult.profile.education.length],
-                      ['Projects', parsedResult.profile.projects.length],
-                      ['Skills', parsedResult.profile.skills.length],
-                      ['Publications', parsedResult.profile.publications.length],
-                      ['Grants', parsedResult.profile.grants.length],
-                      ['Talks', parsedResult.profile.talks.length],
-                      ['Awards', parsedResult.profile.awards.length],
-                    ].map(([label, count]) => (
-                      <span
-                        key={String(label)}
-                        className="rounded-full bg-stone-100 px-2.5 py-0.5 font-code text-stone-700"
-                      >
-                        {label}: <strong>{count}</strong>
-                      </span>
-                    ))}
-                  </div>
-
-                  {parsedResult.warnings.length > 0 && (
-                    <div className="rounded-md border border-amber-200 bg-amber-50/70 p-3 space-y-1">
-                      <div className="text-xs font-semibold text-amber-900 flex items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                        Parser Notices
-                      </div>
-                      <ul className="list-disc pl-4 text-xs text-amber-800 space-y-0.5">
-                        {parsedResult.warnings.map((w, i) => (
-                          <li key={i}>{w}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  <details className="rounded-md border border-stone-200 bg-stone-50 p-2.5">
-                    <summary className="cursor-pointer text-xs font-medium text-stone-700">
-                      Inspect Structured JSON Output
-                    </summary>
-                    <pre className="mt-2 max-h-60 overflow-auto font-code text-[11px] text-stone-700">
-                      {JSON.stringify(parsedResult.profile, null, 2)}
-                    </pre>
-                  </details>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ================= 2. GUIDED BUILDER ================= */}
-        {subTab === 'guided' && (
-          <div className="space-y-3">
-            {/* Topic Selector Pills */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {GUIDED_TOPICS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => handleSwitchGuidedTopic(t.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    guidedTopic === t.id
-                      ? 'bg-slate-900 text-white'
-                      : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Conversation Transcript */}
-            <div className="rounded-lg border border-stone-200 bg-white p-4 space-y-3 min-h-[260px]">
-              {guidedTurns.map((turn) => (
-                <div
-                  key={turn.id}
-                  className={`flex flex-col gap-2 ${
-                    turn.role === 'user' ? 'items-end' : 'items-start'
-                  }`}
-                >
-                  <div
-                    className={`max-w-[90%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
-                      turn.role === 'user'
-                        ? 'bg-slate-900 text-white'
-                        : 'border border-stone-200 bg-stone-50 text-stone-800'
-                    }`}
-                  >
-                    {turn.text}
-                  </div>
-
-                  {turn.patch && (
-                    <div className="w-full max-w-[95%] rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-950">
-                          <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                          Structured Profile Patch ({Object.keys(turn.patch).join(', ')})
-                        </span>
-                        {turn.patchApplied ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                            <Check className="h-3 w-3" /> Applied
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleApplyTurnPatch(turn.id, turn.patch!)}
-                            className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-700"
-                          >
-                            <Check className="h-3 w-3" /> Apply Patch
-                          </button>
-                        )}
-                      </div>
-                      <pre className="max-h-44 overflow-auto rounded border border-indigo-100 bg-white p-2 font-code text-[11px] text-stone-700">
-                        {JSON.stringify(turn.patch, null, 2)}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {guidedBusy && (
-                <div className="inline-flex items-center gap-2 text-xs text-stone-500">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
-                  Structuring your notes &amp; preparing follow-up…
-                </div>
-              )}
-            </div>
-
-            {guidedError && (
-              <div
-                role="alert"
-                className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-              >
-                {guidedError}
-              </div>
-            )}
-
-            <form onSubmit={(e) => void handleSendGuidedAnswer(e)} className="flex items-end gap-2">
-              <textarea
-                rows={3}
-                value={guidedInput}
-                onChange={(e) => setGuidedInput(e.target.value)}
-                placeholder="Type your career notes, project metrics, or answers naturally…"
-                className={INPUT_CLS + ' resize-none leading-relaxed'}
+          ) : vaultExists ? (
+            <form onSubmit={(e) => void handleUnlockVault(e)} className="flex items-center gap-2">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <input
+                type="password"
+                value={unlockPassphrase}
+                onChange={(e) => setUnlockPassphrase(e.target.value)}
+                placeholder="Vault passphrase to unlock AI key…"
+                aria-label="AI key vault passphrase"
+                className="min-w-0 flex-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs text-stone-900 placeholder:text-stone-400 focus:border-[#3730A3] focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={guidedBusy || !guidedInput.trim()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+                disabled={unlockBusy || !unlockPassphrase}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-stone-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-stone-800 disabled:opacity-40"
               >
-                <Send className="h-3.5 w-3.5" /> Send
+                {unlockBusy ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Unlock className="h-3 w-3" />
+                )}
+                Unlock
               </button>
+              {onOpenAiSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="shrink-0 text-[11px] font-medium text-[#3730A3] hover:text-[#312E81]"
+                >
+                  Settings →
+                </button>
+              )}
             </form>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 text-stone-600 min-w-0">
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+                <span className="truncate">No AI key connected (browser-only)</span>
+              </div>
+              {onOpenAiSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="shrink-0 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-[#3730A3] hover:bg-indigo-50 transition"
+                >
+                  Configure AI Key in Settings →
+                </button>
+              )}
+            </div>
+          )}
+
+          {unlockError && (
+            <p role="alert" className="text-[11px] font-medium text-red-700">
+              {unlockError}
+            </p>
+          )}
+        </div>
+
+        {/* Mode Switcher — ONLY rendered when > 1 mode is allowed */}
+        {effectiveModes.length > 1 && (
+          <div className="px-3.5 py-2.5">
+            <div
+              role="tablist"
+              aria-label="AI Assistant modes"
+              className="grid rounded-lg border border-stone-200 bg-stone-100 p-0.5"
+              style={{
+                gridTemplateColumns: `repeat(${effectiveModes.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {effectiveModes.includes('tailor') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === 'tailor'}
+                  onClick={() => setSubTab('tailor')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                    subTab === 'tailor'
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <Target className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Tailor to JD</span>
+                </button>
+              )}
+              {effectiveModes.includes('import') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === 'import'}
+                  onClick={() => setSubTab('import')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                    subTab === 'import'
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <FileUp className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Import Resume</span>
+                </button>
+              )}
+              {effectiveModes.includes('guided') && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subTab === 'guided'}
+                  onClick={() => setSubTab('guided')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                    subTab === 'guided'
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Guided Coach</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
+      </div>
 
-        {/* ================= 3. JD TAILORING (GROUNDED) ================= */}
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* ================= 1. JD TAILORING (GROUNDED) ================= */}
         {subTab === 'tailor' && (
           <div className="space-y-4">
             <div className="rounded-lg border border-stone-200 bg-white p-4 space-y-3">
@@ -1019,42 +644,42 @@ export function AiAssistantPanel({
                 <h3 className="font-editorial text-base font-semibold text-stone-900">
                   Target Job Description
                 </h3>
-                <p className="text-xs text-stone-500">
-                  Every proposed rewrite cites provenance IDs from your master profile and is
-                  automatically verified client-side for unsupported claims or metrics.
+                <p className="text-xs text-stone-600">
+                  Every proposed rewrite cites source IDs from your master profile and flags
+                  unsupported claims automatically.
                 </p>
               </div>
               <textarea
                 rows={6}
                 value={jdText}
                 onChange={(e) => setJdText(e.target.value)}
-                placeholder="Paste the full Job Description (role requirements, responsibilities, preferred skills)…"
+                placeholder="Paste the job description (requirements, responsibilities, preferred skills)…"
                 className={INPUT_CLS + ' leading-relaxed'}
               />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-stone-500">
-                  Grounded against {masterProfile.work.length} master roles &amp;{' '}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-500 tabular-nums">
+                  Grounded against {masterProfile.work.length} roles &amp;{' '}
                   {masterProfile.skills.length} skill groups
                 </span>
                 <button
                   type="button"
                   disabled={tailorBusy || !jdText.trim()}
                   onClick={() => void handleRunTailoring()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] disabled:opacity-40 transition"
                 >
                   {tailorBusy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Target className="h-3.5 w-3.5" />
                   )}
-                  {tailorBusy ? 'Generating Grounded Proposal…' : 'Tailor to Job Description'}
+                  {tailorBusy ? 'Generating Proposal…' : 'Tailor to Job Description'}
                 </button>
               </div>
 
               {tailorError && (
                 <div
                   role="alert"
-                  className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
                 >
                   {tailorError}
                 </div>
@@ -1062,48 +687,54 @@ export function AiAssistantPanel({
             </div>
 
             {tailorAppliedNotice && (
-              <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900"
+              >
+                <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
                 <span>{tailorAppliedNotice}</span>
               </div>
             )}
 
             {proposal && (
               <div className="space-y-4">
-                {/* Summary Bar */}
-                <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                {/* Proposal Overview */}
+                <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-editorial text-base font-semibold text-stone-900">
-                      Tailoring Proposal: {proposal.targetRole}
+                      {proposal.targetRole}
                     </h4>
-                    <p className="text-xs text-stone-500">
-                      Review every diff side-by-side and approve only the edits you want applied.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-800 ring-1 ring-emerald-200">
-                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                      {tailoringStats.grounded} Grounded
-                    </span>
-                    {tailoringStats.flagged > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-900 ring-1 ring-amber-300">
-                        <AlertTriangle className="h-3 w-3 text-amber-600" />
-                        {tailoringStats.flagged} Unsupported Claim — Verify
+                    <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 ring-1 ring-emerald-200">
+                        <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                        {tailoringStats.grounded} Grounded
                       </span>
-                    )}
+                      {tailoringStats.flagged > 0 && (
+                        <span
+                          role="alert"
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-900 ring-1 ring-amber-300"
+                        >
+                          <AlertTriangle className="h-3 w-3 text-amber-700" />
+                          {tailoringStats.flagged} Unsupported Claim — Verify
+                        </span>
+                      )}
+                    </div>
                   </div>
+                  <p className="text-xs text-stone-600">
+                    Review each proposed rewrite below and select only the edits you want applied.
+                  </p>
                 </div>
 
                 {/* Missing Qualifications Honesty Panel */}
                 {proposal.missingQualifications.length > 0 && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 space-y-2">
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3.5 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
-                      <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                      <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
                       Missing Qualifications (Flagged Honestly — Not Fabricated)
                     </div>
-                    <p className="text-[11px] text-amber-900/90">
-                      These requirements from the job description were not found in your master
-                      profile and were intentionally omitted from rewrites:
+                    <p className="text-[11px] text-amber-900">
+                      These requirements were not found in your master profile and were intentionally
+                      left out of proposed rewrites:
                     </p>
                     <ul className="flex flex-wrap gap-1.5">
                       {proposal.missingQualifications.map((q, idx) => (
@@ -1118,49 +749,54 @@ export function AiAssistantPanel({
                   </div>
                 )}
 
-                {/* Proposed Summary Side-by-Side Diff */}
-                <div className="rounded-lg border border-stone-200 bg-white p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Proposed Summary Vertical Diff Card */}
+                <div className="rounded-lg border border-stone-200 bg-white overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-3.5 py-2.5">
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={approveSummary}
                         onChange={(e) => setApproveSummary(e.target.checked)}
-                        className="rounded border-stone-300 text-indigo-600"
+                        className="rounded border-stone-300 text-[#3730A3] focus:ring-[#3730A3]"
                       />
                       <span className="text-xs font-semibold text-stone-900">
-                        Approve Proposed Summary
+                        Proposed Summary
                       </span>
                     </label>
                     {proposal.summaryGrounded ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 ring-1 ring-emerald-200">
-                        <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Grounded
+                        <CheckCircle2 className="h-3 w-3 text-emerald-700" /> Grounded
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 ring-1 ring-amber-300">
-                        <AlertTriangle className="h-3 w-3 text-amber-600" /> Unsupported Claim —
+                      <span
+                        role="alert"
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 ring-1 ring-amber-300"
+                      >
+                        <AlertTriangle className="h-3 w-3 text-amber-700" /> Unsupported Claim —
                         Verify
                       </span>
                     )}
                   </div>
 
-                  {!proposal.summaryGrounded && proposal.summaryWarning && (
-                    <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
-                      {proposal.summaryWarning}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="rounded-md border border-stone-200 bg-stone-50 p-3 space-y-1">
-                      <div className="font-code text-[10px] uppercase text-stone-500">
-                        Current Summary
+                  <div className="divide-y divide-stone-200">
+                    {!proposal.summaryGrounded && proposal.summaryWarning && (
+                      <div
+                        role="alert"
+                        className="bg-amber-50 px-3.5 py-2 text-[11px] text-amber-900"
+                      >
+                        {proposal.summaryWarning}
+                      </div>
+                    )}
+                    <div className="bg-stone-50/60 px-3.5 py-2.5 space-y-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                        Original Summary
                       </div>
                       <p className="text-xs leading-relaxed text-stone-700">
                         {activeProfile.basics.summary || '—'}
                       </p>
                     </div>
-                    <div className="rounded-md border border-indigo-200 bg-indigo-50/30 p-3 space-y-1">
-                      <div className="font-code text-[10px] uppercase text-indigo-700">
+                    <div className="border-l-2 border-[#3730A3] bg-indigo-50/25 px-3.5 py-2.5 space-y-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3730A3]">
                         Proposed Tailored Summary
                       </div>
                       <p className="text-xs leading-relaxed text-stone-900">
@@ -1170,19 +806,19 @@ export function AiAssistantPanel({
                   </div>
                 </div>
 
-                {/* Per-Role Work Rewrites with Provenance & Grounding Verification */}
+                {/* Per-Role Work Rewrites (Vertical Full-Width Diff Cards, <= 2 nesting levels) */}
                 {proposal.workRewrites.map((rw) => {
                   const checked = Boolean(approvedWorkIds[rw.workId]);
                   const hasFlagged = rw.proposedHighlights.some((h) => !h.grounded);
                   return (
                     <div
                       key={rw.workId}
-                      className={`rounded-lg border bg-white p-4 space-y-3 transition ${
-                        checked ? 'border-indigo-300 ring-1 ring-indigo-500/10' : 'border-stone-200'
+                      className={`rounded-lg border bg-white overflow-hidden transition ${
+                        checked ? 'border-[#3730A3]/60' : 'border-stone-200'
                       }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2.5">
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-3.5 py-2.5">
+                        <label className="inline-flex items-center gap-2 cursor-pointer min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
@@ -1192,37 +828,35 @@ export function AiAssistantPanel({
                                 [rw.workId]: e.target.checked,
                               }))
                             }
-                            className="rounded border-stone-300 text-indigo-600"
+                            className="rounded border-stone-300 text-[#3730A3] focus:ring-[#3730A3]"
                           />
-                          <div>
-                            <span className="text-xs font-semibold text-stone-900">
-                              {rw.position} — {rw.company}
-                            </span>
-                            <span className="ml-2 font-code text-[10px] text-stone-400">
-                              {rw.workId}
-                            </span>
-                          </div>
+                          <span className="truncate text-xs font-semibold text-stone-900">
+                            {rw.position} — {rw.company}
+                          </span>
                         </label>
                         {hasFlagged ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 ring-1 ring-amber-300">
-                            <AlertTriangle className="h-3 w-3 text-amber-600" />
-                            Contains unverified claim
+                          <span
+                            role="alert"
+                            className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-900 ring-1 ring-amber-300"
+                          >
+                            <AlertTriangle className="h-3 w-3 text-amber-700" />
+                            Verify Claims
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 ring-1 ring-emerald-200">
-                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                            All bullets grounded
+                            <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                            All Grounded
                           </span>
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="divide-y divide-stone-200">
                         {/* Original Highlights */}
-                        <div className="rounded-md border border-stone-200 bg-stone-50 p-3 space-y-1.5">
-                          <div className="font-code text-[10px] uppercase text-stone-500">
+                        <div className="bg-stone-50/60 px-3.5 py-2.5 space-y-1.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
                             Original Bullets
                           </div>
-                          <ul className="space-y-1.5 text-xs text-stone-600">
+                          <ul className="space-y-1 text-xs text-stone-600">
                             {rw.originalHighlights.map((orig, idx) => (
                               <li key={idx} className="leading-relaxed">
                                 • {orig}
@@ -1232,29 +866,32 @@ export function AiAssistantPanel({
                         </div>
 
                         {/* Proposed Grounded Highlights */}
-                        <div className="rounded-md border border-indigo-200/70 bg-indigo-50/20 p-3 space-y-2.5">
-                          <div className="font-code text-[10px] uppercase text-indigo-700">
+                        <div className="px-3.5 py-3 space-y-2.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3730A3]">
                             Proposed Rewrites &amp; Provenance
                           </div>
-                          <ul className="space-y-2.5">
+                          <ul className="divide-y divide-stone-100">
                             {rw.proposedHighlights.map((claim, idx) => (
                               <li
                                 key={idx}
-                                className={`rounded border p-2 space-y-1.5 text-xs ${
+                                className={`py-2 first:pt-0 last:pb-0 space-y-1.5 text-xs ${
                                   claim.grounded
-                                    ? 'border-stone-200 bg-white'
-                                    : 'border-amber-300 bg-amber-50/60'
+                                    ? ''
+                                    : 'border-l-2 border-amber-500 bg-amber-50/50 pl-2.5 rounded-r'
                                 }`}
                               >
                                 <p className="leading-relaxed text-stone-900">• {claim.text}</p>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {claim.grounded ? (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 ring-1 ring-emerald-200">
-                                      <CheckCircle2 className="h-2.5 w-2.5 text-emerald-600" />
+                                      <CheckCircle2 className="h-2.5 w-2.5 text-emerald-700" />
                                       Grounded
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-950 ring-1 ring-amber-300">
+                                    <span
+                                      role="alert"
+                                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-950 ring-1 ring-amber-300"
+                                    >
                                       <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
                                       Unsupported Claim — Verify
                                     </span>
@@ -1269,7 +906,9 @@ export function AiAssistantPanel({
                                   ))}
                                 </div>
                                 {!claim.grounded && claim.warning && (
-                                  <p className="text-[11px] text-amber-900">{claim.warning}</p>
+                                  <p role="alert" className="text-[11px] text-amber-900">
+                                    {claim.warning}
+                                  </p>
                                 )}
                               </li>
                             ))}
@@ -1280,27 +919,340 @@ export function AiAssistantPanel({
                   );
                 })}
 
-                {/* Sticky Approval Footer */}
-                <div className="rounded-lg border border-stone-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                {/* Approval Action Bar */}
+                <div className="sticky bottom-0 rounded-lg border border-stone-200 bg-white px-3.5 py-3 shadow-sm space-y-2.5">
                   <div className="text-xs text-stone-600">
-                    Approved:{' '}
+                    Selected:{' '}
                     <strong className="text-stone-900">
                       {approveSummary ? 'Summary + ' : ''}
                       {approvedWorkIdList.length} role{approvedWorkIdList.length === 1 ? '' : 's'}
                     </strong>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!approveSummary && approvedWorkIdList.length === 0}
-                    onClick={handleApplyApprovedTailoring}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    Apply Approved Changes
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {onForkTailoredProfile && (
+                      <button
+                        type="button"
+                        disabled={!approveSummary && approvedWorkIdList.length === 0}
+                        onClick={handleForkApprovedTailoring}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40 transition"
+                      >
+                        <GitBranch className="h-3.5 w-3.5" />
+                        Fork to New Branch
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!approveSummary && approvedWorkIdList.length === 0}
+                      onClick={handleApplyApprovedTailoring}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] disabled:opacity-40 transition"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Apply to Branch
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* ================= 2. RESUME IMPORT / PARSER ================= */}
+        {subTab === 'import' && (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-stone-200 bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-editorial text-base font-semibold text-stone-900">
+                    Upload PDF or Paste Existing Resume
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    PDF text is extracted locally in your browser before sending to your connected
+                    AI provider.
+                  </p>
+                </div>
+                <div>
+                  <input
+                    ref={pdfFileInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md,application/pdf,text/plain"
+                    onChange={(e) => void handleResumeFileUpload(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={extractingPdf}
+                    onClick={() => pdfFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    {extractingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3730A3]" />
+                    ) : (
+                      <FileUp className="h-3.5 w-3.5 text-[#3730A3]" />
+                    )}
+                    {extractingPdf ? 'Extracting…' : 'Upload PDF / Text'}
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={8}
+                value={rawResumeText}
+                onChange={(e) => setRawResumeText(e.target.value)}
+                placeholder="Paste your resume or CV text here, or upload a PDF above…"
+                className={INPUT_CLS + ' font-code leading-relaxed'}
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-code text-[11px] tabular-nums text-stone-500">
+                  {rawResumeText.length.toLocaleString()} chars
+                </span>
+                <button
+                  type="button"
+                  disabled={parsingResume || !rawResumeText.trim()}
+                  onClick={() => void handleParseResume()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] disabled:opacity-40 transition"
+                >
+                  {parsingResume ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5" />
+                  )}
+                  {parsingResume ? 'Parsing Resume…' : 'Parse with AI'}
+                </button>
+              </div>
+
+              {parseError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  {parseError}
+                </div>
+              )}
+            </div>
+
+            {parsedResult && (
+              <div className="rounded-lg border border-emerald-200 bg-white overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-100 bg-emerald-50/50 px-4 py-3">
+                  <div className="min-w-0">
+                    <h4 className="font-editorial text-base font-semibold text-stone-900 truncate">
+                      {parsedResult.profile.basics.name || 'Parsed Profile'}
+                    </h4>
+                    <p className="text-xs text-stone-600 truncate">
+                      {parsedResult.profile.basics.label || 'Review extracted sections before applying'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onApplyParsedProfile(parsedResult.profile)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#312E81] transition"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Apply Parsed Profile
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                    {(
+                      [
+                        ['Experience', parsedResult.profile.work.length],
+                        ['Education', parsedResult.profile.education.length],
+                        ['Projects', parsedResult.profile.projects.length],
+                        ['Skills', parsedResult.profile.skills.length],
+                        ['Publications', parsedResult.profile.publications.length],
+                        ['Grants', parsedResult.profile.grants.length],
+                        ['Talks', parsedResult.profile.talks.length],
+                        ['Awards', parsedResult.profile.awards.length],
+                      ] as const
+                    )
+                      .filter(([, count]) => count > 0)
+                      .map(([label, count]) => (
+                        <span
+                          key={label}
+                          className="rounded-full bg-stone-100 px-2.5 py-0.5 text-stone-700"
+                        >
+                          {label}: <strong className="text-stone-900">{count}</strong>
+                        </span>
+                      ))}
+                  </div>
+
+                  {parsedResult.warnings.length > 0 && (
+                    <div
+                      role="status"
+                      className="rounded-md border border-amber-200 bg-amber-50/70 p-3 space-y-1"
+                    >
+                      <div className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                        Parser Notices
+                      </div>
+                      <ul className="list-disc pl-4 text-xs text-amber-900 space-y-0.5">
+                        {parsedResult.warnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={showParsedJson}
+                      onClick={() => setShowParsedJson((v) => !v)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                    >
+                      {showParsedJson ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                      Inspect raw JSON
+                    </button>
+                    {showParsedJson && (
+                      <pre className="mt-2 max-h-56 overflow-auto rounded-md bg-stone-50 p-3 font-code text-[11px] text-stone-700">
+                        {JSON.stringify(parsedResult.profile, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= 3. GUIDED PROFILE COACH ================= */}
+        {subTab === 'guided' && (
+          <div className="space-y-3">
+            {/* Topic Selector Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {GUIDED_TOPICS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => handleSwitchGuidedTopic(t.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                    guidedTopic === t.id
+                      ? 'bg-stone-900 text-white'
+                      : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Conversation Transcript */}
+            <div className="rounded-lg border border-stone-200 bg-white p-3.5 space-y-3 min-h-[260px]">
+              {guidedTurns.map((turn) => {
+                const rawOpen = Boolean(expandedPatchJson[turn.id]);
+                const summaryLines = turn.patch ? summarizePatchPlainEnglish(turn.patch) : [];
+                return (
+                  <div
+                    key={turn.id}
+                    className={`flex flex-col gap-2 ${
+                      turn.role === 'user' ? 'items-end' : 'items-start'
+                    }`}
+                  >
+                    <div
+                      className={`max-w-[92%] rounded-lg px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                        turn.role === 'user'
+                          ? 'bg-stone-900 text-white'
+                          : 'bg-stone-100 text-stone-800'
+                      }`}
+                    >
+                      {turn.text}
+                    </div>
+
+                    {turn.patch && (
+                      <div className="w-full rounded-lg border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-900">
+                            <Sparkles className="h-3.5 w-3.5 text-[#3730A3]" />
+                            Suggested Profile Update
+                          </span>
+                          {turn.patchApplied ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                              <Check className="h-3 w-3" /> Applied
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (turn.patch) handleApplyTurnPatch(turn.id, turn.patch);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#3730A3] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#312E81] transition"
+                            >
+                              <Check className="h-3 w-3" /> Apply Patch
+                            </button>
+                          )}
+                        </div>
+
+                        <ul className="space-y-0.5 text-xs text-stone-700">
+                          {summaryLines.map((line, i) => (
+                            <li key={i}>• {line}</li>
+                          ))}
+                        </ul>
+
+                        <div>
+                          <button
+                            type="button"
+                            aria-expanded={rawOpen}
+                            onClick={() =>
+                              setExpandedPatchJson((prev) => ({ ...prev, [turn.id]: !rawOpen }))
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-600 hover:text-stone-900"
+                          >
+                            {rawOpen ? (
+                              <ChevronDown className="h-3 w-3" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" />
+                            )}
+                            View raw JSON
+                          </button>
+                          {rawOpen && (
+                            <pre className="mt-1.5 max-h-44 overflow-auto rounded bg-white p-2 font-code text-[11px] text-stone-700">
+                              {JSON.stringify(turn.patch, null, 2)}
+                            </pre>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {guidedBusy && (
+                <div className="inline-flex items-center gap-2 text-xs text-stone-600">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#3730A3]" />
+                  Structuring your notes…
+                </div>
+              )}
+            </div>
+
+            {guidedError && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                {guidedError}
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleSendGuidedAnswer(e)} className="flex items-end gap-2">
+              <textarea
+                rows={3}
+                value={guidedInput}
+                onChange={(e) => setGuidedInput(e.target.value)}
+                placeholder="Share your project impact, role metrics, or career notes…"
+                className={INPUT_CLS + ' resize-none leading-relaxed'}
+              />
+              <button
+                type="submit"
+                disabled={guidedBusy || !guidedInput.trim()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#3730A3] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#312E81] disabled:opacity-40 transition"
+              >
+                <Send className="h-3.5 w-3.5" /> Send
+              </button>
+            </form>
           </div>
         )}
       </div>

@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
+  ChevronDown,
   Code2,
   Copy,
-  Database,
   Download,
-  Eye,
-  FileText,
+  ExternalLink,
   Loader2,
+  MoreHorizontal,
   Printer,
   RefreshCw,
+  Settings2,
   Trash2,
-  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import type {
   CompileResult,
   DesignTokens,
   LocaleCode,
+  TemplateArchetype,
   TemplateDefinition,
 } from '../../types/career';
 import {
@@ -38,6 +40,10 @@ export interface LivePreviewPaneProps {
   activeTemplate: TemplateDefinition;
   allTemplates: TemplateDefinition[];
   onSelectTemplate: (templateId: string) => void;
+  /** Opens /templates Gallery from the quick-picker footer */
+  onOpenTemplateGallery?: () => void;
+  /** Opens /settings/ai Browser Storage & Local Preview Cache section from `⋯` menu */
+  onOpenCacheSettings?: () => void;
 }
 
 interface CacheStatsSummary {
@@ -46,34 +52,36 @@ interface CacheStatsSummary {
   totalBytes: number;
 }
 
+const ARCHETYPE_LABELS: Record<TemplateArchetype, string> = {
+  'classic-single': 'Classic Single-Column',
+  'modern-sidebar': 'Modern Sidebar',
+  'academic-cv': 'Academic CV',
+  'swiss-grid': 'Swiss Editorial Grid',
+  'executive-serif': 'Executive Editorial',
+  'tech-ats': 'Technical ATS',
+  'compact-dense': 'Compact One-Page',
+  'split-header': 'Split Header',
+  'timeline-narrative': 'Timeline Narrative',
+  'cjk-bilingual': 'CJK Bilingual',
+};
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function subEngineLabel(result: CompileResult): { label: string; tone: string } {
+function engineDisplayName(result: CompileResult | null, fallbackEngine: 'typst' | 'latex'): string {
+  if (!result) return fallbackEngine === 'latex' ? 'LaTeX' : 'Typst';
   switch (result.subEngine) {
     case 'typst-wasm':
-      return {
-        label: 'Typst WASM',
-        tone: 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200',
-      };
+      return 'Typst';
     case 'pdftex-wasm':
-      return {
-        label: 'LaTeX pdfTeX',
-        tone: 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200',
-      };
+      return 'LaTeX (pdfTeX)';
     case 'xetex-wasm':
-      return {
-        label: 'XeTeX CJK',
-        tone: 'bg-violet-50 text-violet-800 ring-1 ring-violet-200',
-      };
+      return 'LaTeX (XeTeX CJK)';
     default:
-      return {
-        label: 'Fast Preview',
-        tone: 'bg-stone-100 text-stone-700 ring-1 ring-stone-200',
-      };
+      return fallbackEngine === 'latex' ? 'LaTeX Preview' : 'Typst Preview';
   }
 }
 
@@ -85,8 +93,8 @@ function PdfCanvasMount({ page, zoom }: { page: RenderedPdfPage; zoom: number })
     if (!host) return;
     host.innerHTML = '';
     const canvas = page.canvas;
-    const baseDisplayWidth = Math.min(page.width, 580);
-    canvas.style.width = `${Math.round(baseDisplayWidth * zoom)}px`;
+    const baseDisplayWidth = Math.min(page.width, 680);
+    canvas.style.width = zoom === 1 ? '100%' : `${Math.round(baseDisplayWidth * zoom)}px`;
     canvas.style.maxWidth = zoom <= 1 ? '100%' : 'none';
     canvas.style.height = 'auto';
     canvas.style.display = 'block';
@@ -98,7 +106,13 @@ function PdfCanvasMount({ page, zoom }: { page: RenderedPdfPage; zoom: number })
     };
   }, [page, zoom]);
 
-  return <div ref={hostRef} className="leading-none max-w-full" />;
+  return (
+    <div
+      ref={hostRef}
+      className="leading-none max-w-full"
+      style={{ width: zoom === 1 ? 'min(100%, 680px)' : 'auto' }}
+    />
+  );
 }
 
 export function LivePreviewPane({
@@ -108,6 +122,8 @@ export function LivePreviewPane({
   activeTemplate,
   allTemplates,
   onSelectTemplate,
+  onOpenTemplateGallery,
+  onOpenCacheSettings,
 }: LivePreviewPaneProps) {
   const [viewMode, setViewMode] = useState<'preview' | 'source'>('preview');
   const [zoom, setZoom] = useState<number>(1);
@@ -117,26 +133,91 @@ export function LivePreviewPane({
   const [pdfRenderError, setPdfRenderError] = useState<string | null>(null);
   const [sourceCopied, setSourceCopied] = useState(false);
   const [cacheStats, setCacheStats] = useState<CacheStatsSummary | null>(null);
-  const [showCacheMenu, setShowCacheMenu] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [showWarnings, setShowWarnings] = useState(false);
 
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+
   const compileSeqRef = useRef(0);
   const lastTemplateIdRef = useRef(activeTemplate.id);
+  const templateMenuRef = useRef<HTMLDivElement | null>(null);
+  const overflowMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const groupedTemplates = useMemo(() => {
-    const typst = allTemplates.filter((t) => t.engine === 'typst' && !t.isCustom);
-    const latex = allTemplates.filter((t) => t.engine === 'latex' && !t.isCustom);
-    const custom = allTemplates.filter((t) => Boolean(t.isCustom));
-    return { typst, latex, custom };
+  // Group templates cleanly by archetype for the lightweight quick-picker popover
+  const archetypeGroups = useMemo(() => {
+    const map = new Map<string, { label: string; templates: TemplateDefinition[] }>();
+    const customList: TemplateDefinition[] = [];
+
+    for (const tpl of allTemplates) {
+      if (tpl.isCustom) {
+        customList.push(tpl);
+        continue;
+      }
+      const key = tpl.archetype;
+      const existing = map.get(key);
+      if (existing) {
+        existing.templates.push(tpl);
+      } else {
+        map.set(key, {
+          label: ARCHETYPE_LABELS[key] ?? key,
+          templates: [tpl],
+        });
+      }
+    }
+
+    const groups = Array.from(map.entries()).map(([key, val]) => ({
+      key,
+      label: val.label,
+      templates: val.templates,
+    }));
+
+    if (customList.length > 0) {
+      groups.unshift({
+        key: 'custom',
+        label: 'My & Community Templates',
+        templates: customList,
+      });
+    }
+
+    return groups;
   }, [allTemplates]);
+
+  // Close popovers on Esc or outside click
+  useEffect(() => {
+    if (!templateMenuOpen && !overflowMenuOpen) return;
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setTemplateMenuOpen(false);
+        setOverflowMenuOpen(false);
+      }
+    }
+
+    function handleMouseDown(e: MouseEvent) {
+      const target = e.target as Node;
+      if (templateMenuOpen && templateMenuRef.current && !templateMenuRef.current.contains(target)) {
+        setTemplateMenuOpen(false);
+      }
+      if (overflowMenuOpen && overflowMenuRef.current && !overflowMenuRef.current.contains(target)) {
+        setOverflowMenuOpen(false);
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [templateMenuOpen, overflowMenuOpen]);
 
   const refreshCacheStats = useCallback(async () => {
     try {
       const stats = await getCombinedCacheStats();
       setCacheStats(stats);
     } catch {
-      // Ignore stats error in restricted contexts
+      // Ignore cache stat errors in restricted browser contexts
     }
   }, []);
 
@@ -152,7 +233,7 @@ export function LivePreviewPane({
       setCompileResult(result);
 
       // Prefer native browser SVG rendering for svg-fallback so CJK/Unicode glyphs render crisply;
-      // rasterize real WASM PDF bytes with PDF.js when produced by Typst/pdfTeX/XeTeX WASM.
+      // rasterize real compiled PDF bytes with PDF.js when produced by Typst/pdfTeX/XeTeX.
       const shouldRasterizePdf =
         result.ok &&
         result.pdfBytes &&
@@ -168,14 +249,16 @@ export function LivePreviewPane({
           if (seq !== compileSeqRef.current) return;
           setPdfPages([]);
           setPdfRenderError(
-            err instanceof Error ? err.message : 'Unable to rasterize PDF bytes; falling back to SVG preview.'
+            err instanceof Error
+              ? err.message
+              : 'Unable to rasterize PDF bytes; falling back to vector preview.'
           );
         }
       } else {
         setPdfPages([]);
       }
 
-      refreshCacheStats();
+      void refreshCacheStats();
     } catch (err) {
       if (seq !== compileSeqRef.current) return;
       setCompileResult({
@@ -208,10 +291,6 @@ export function LivePreviewPane({
     return () => window.clearTimeout(timer);
   }, [runCompilation, activeTemplate.id]);
 
-  useEffect(() => {
-    void refreshCacheStats();
-  }, [refreshCacheStats]);
-
   const fileSlug = useMemo(() => {
     const name = (profile.basics.name || 'resume')
       .toLowerCase()
@@ -237,7 +316,7 @@ export function LivePreviewPane({
       return;
     }
 
-    // Graceful print-to-PDF fallback when only SVG preview pages are available
+    // Graceful print-to-PDF fallback when only vector preview pages are available
     if (compileResult.svgPages && compileResult.svgPages.length > 0) {
       const win = window.open('', '_blank', 'noopener,noreferrer');
       if (!win) return;
@@ -278,251 +357,309 @@ export function LivePreviewPane({
     }
   }
 
-  const badge = compileResult ? subEngineLabel(compileResult) : null;
   const pageCount =
     pdfPages.length > 0 ? pdfPages.length : compileResult?.svgPages?.length ?? 0;
   const sourceExt = activeTemplate.engine === 'latex' ? '.tex' : '.typ';
   const hasRealPdf = Boolean(compileResult?.pdfBytes && compileResult.pdfBytes.byteLength > 0);
+  const warningCount = compileResult?.warnings.length ?? 0;
 
   return (
-    <div className="flex h-full flex-col bg-stone-100/70 text-stone-900">
-      {/* Top Toolbar */}
-      <div className="border-b border-stone-200 bg-white px-3.5 py-2.5 space-y-2.5">
-        {/* Row 1: Template Picker & View Mode */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <FileText className="h-4 w-4 shrink-0 text-indigo-600" />
-            <select
-              aria-label="Select template"
-              value={activeTemplate.id}
-              onChange={(e) => onSelectTemplate(e.target.value)}
-              className="max-w-[200px] truncate rounded-md border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs font-medium text-stone-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-            >
-              <optgroup label={`Typst Templates (${groupedTemplates.typst.length})`}>
-                {groupedTemplates.typst.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={`LaTeX Templates (${groupedTemplates.latex.length})`}>
-                {groupedTemplates.latex.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-              </optgroup>
-              {groupedTemplates.custom.length > 0 && (
-                <optgroup label={`Custom Templates (${groupedTemplates.custom.length})`}>
-                  {groupedTemplates.custom.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name} ({tpl.engine})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-
-            <div className="inline-flex rounded-md border border-stone-200 bg-stone-100/70 p-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setViewMode('preview')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
-                  viewMode === 'preview'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Eye className="h-3.5 w-3.5" /> Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('source')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition ${
-                  viewMode === 'source'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Code2 className="h-3.5 w-3.5" /> Source {sourceExt}
-              </button>
-            </div>
-          </div>
-
-          {/* Export Buttons */}
-          <div className="flex items-center gap-1.5">
+    <div className="flex h-full min-h-0 flex-col bg-[#F2F1EE] text-stone-900">
+      {/* Slim Single-Row Preview Toolbar (<= 5 visible controls) */}
+      <div className="shrink-0 border-b border-stone-200/80 bg-[#F2F1EE]/95 backdrop-blur">
+        <div className="flex h-11 items-center justify-between gap-2 px-3">
+          {/* Control 1: Active Template Quick-Picker Pill */}
+          <div ref={templateMenuRef} className="relative flex items-center gap-1.5 min-w-0">
             <button
               type="button"
-              onClick={handleDownloadSource}
-              disabled={!compileResult?.sourceCode}
-              title={`Download ${sourceExt} source`}
-              className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+              aria-expanded={templateMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setOverflowMenuOpen(false);
+                setTemplateMenuOpen((prev) => !prev);
+              }}
+              className="inline-flex h-8 max-w-[160px] sm:max-w-[220px] items-center gap-1.5 rounded-md border border-stone-300/90 bg-white px-2.5 text-xs font-medium text-stone-900 hover:border-stone-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3730A3]/40"
             >
-              <Code2 className="h-3.5 w-3.5 text-stone-500" />
-              <span>{sourceExt}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={!compileResult?.ok}
-              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
-            >
-              {hasRealPdf ? (
-                <Download className="h-3.5 w-3.5" />
-              ) : (
-                <Printer className="h-3.5 w-3.5" />
-              )}
-              <span>{hasRealPdf ? 'Download PDF' : 'Export PDF'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Row 2: Compilation Status Pill, Zoom, Cache Stats */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {isCompiling ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Compiling {activeTemplate.engine === 'latex' ? 'LaTeX' : 'Typst'}…
-              </span>
-            ) : badge ? (
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${badge.tone}`}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                {badge.label}
-              </span>
-            ) : null}
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  activeTemplate.engine === 'typst' ? 'bg-[#3730A3]' : 'bg-stone-700'
+                }`}
+              />
+              <span className="truncate">{activeTemplate.name}</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+            </button>
 
-            {compileResult && !isCompiling && (
-              <span className="font-code text-[11px] text-stone-500">
-                {Math.round(compileResult.durationMs)}ms
-              </span>
+            {isCompiling && (
+              <Loader2
+                aria-label="Updating preview"
+                className="h-3.5 w-3.5 shrink-0 animate-spin text-[#3730A3]"
+              />
             )}
 
-            {compileResult?.cacheHit && !isCompiling && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200/80">
-                <Zap className="h-2.5 w-2.5" /> Cache Hit
-              </span>
-            )}
-
-            {compileResult && compileResult.warnings.length > 0 && (
+            {!isCompiling && warningCount > 0 && (
               <button
                 type="button"
+                aria-expanded={showWarnings}
                 onClick={() => setShowWarnings((w) => !w)}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+                title={`${warningCount} typesetting notice${warningCount > 1 ? 's' : ''}`}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-amber-50 px-2 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
               >
-                <AlertTriangle className="h-3 w-3" />
-                {compileResult.warnings.length} notice
-                {compileResult.warnings.length > 1 ? 's' : ''}
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span className="tabular-nums">{warningCount}</span>
               </button>
+            )}
+
+            {templateMenuOpen && (
+              <div
+                role="menu"
+                className="absolute left-0 top-full mt-1.5 z-40 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-stone-200 bg-white shadow-xl overflow-hidden"
+              >
+                <div className="max-h-80 overflow-y-auto py-1.5 divide-y divide-stone-100">
+                  {archetypeGroups.map((grp) => (
+                    <div key={grp.key} className="py-1">
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                        {grp.label}
+                      </div>
+                      {grp.templates.map((tpl) => {
+                        const selected = tpl.id === activeTemplate.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            onClick={() => {
+                              onSelectTemplate(tpl.id);
+                              setTemplateMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition ${
+                              selected
+                                ? 'bg-indigo-50 text-[#3730A3] font-medium'
+                                : 'text-stone-800 hover:bg-stone-50'
+                            }`}
+                          >
+                            <span className="truncate">{tpl.name}</span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              <span className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[10px] text-stone-600">
+                                {tpl.engine === 'typst' ? 'Typst' : 'LaTeX'}
+                              </span>
+                              {selected && <Check className="h-3.5 w-3.5 text-[#3730A3]" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+                {onOpenTemplateGallery && (
+                  <div className="border-t border-stone-200 bg-stone-50 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTemplateMenuOpen(false);
+                        onOpenTemplateGallery();
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-[#3730A3] hover:bg-indigo-50 transition"
+                    >
+                      <span>Browse All {allTemplates.length} Templates</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Right Cluster: Control 2 (Page Counter), Control 3 (Zoom), Control 4 (Export PDF), Control 5 (Overflow) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Control 2: Page Counter */}
+            {viewMode === 'preview' && pageCount > 0 && (
+              <span
+                aria-label={`${pageCount} ${pageCount === 1 ? 'page' : 'pages'}`}
+                className="hidden sm:inline-flex items-center px-1.5 font-code text-[11px] tabular-nums text-stone-600"
+              >
+                {pageCount === 1 ? '1 / 1' : `1 / ${pageCount}`}
+              </span>
+            )}
+
+            {/* Control 3: Zoom Controls */}
             {viewMode === 'preview' && (
-              <div className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-1.5 py-0.5">
+              <div className="inline-flex h-8 items-center rounded-md border border-stone-300/90 bg-white px-1">
                 <button
                   type="button"
                   title="Zoom out"
-                  onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                  className="rounded p-0.5 text-stone-600 hover:bg-stone-200/70"
+                  aria-label="Zoom out"
+                  onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
+                  className="rounded p-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  title="Reset zoom"
+                  title="Reset zoom to fit"
                   onClick={() => setZoom(1)}
-                  className="px-1 font-code text-[11px] text-stone-700 hover:text-stone-950"
+                  className="px-1.5 font-code text-[11px] tabular-nums text-stone-700 hover:text-stone-900"
                 >
-                  {Math.round(zoom * 100)}%
+                  {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
                 </button>
                 <button
                   type="button"
                   title="Zoom in"
-                  onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-                  className="rounded p-0.5 text-stone-600 hover:bg-stone-200/70"
+                  aria-label="Zoom in"
+                  onClick={() => setZoom((z) => Math.min(1.9, Number((z + 0.15).toFixed(2))))}
+                  className="rounded p-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
 
-            {pageCount > 0 && viewMode === 'preview' && (
-              <span className="font-code text-[11px] text-stone-500">
-                {pageCount} {pageCount === 1 ? 'page' : 'pages'}
-              </span>
-            )}
-
+            {/* Control 4: Single Export PDF Button (Secondary outline — Editor Save is sole Primary CTA) */}
             <button
               type="button"
-              onClick={() => void runCompilation()}
-              title="Recompile now"
-              className="rounded-md border border-stone-200 bg-white p-1 text-stone-600 hover:bg-stone-50 hover:text-stone-900"
+              onClick={handleDownloadPdf}
+              disabled={!compileResult?.ok}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2.5 text-xs font-medium text-stone-900 hover:bg-stone-50 hover:border-stone-400 disabled:opacity-40 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3730A3]/40"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isCompiling ? 'animate-spin' : ''}`} />
+              {hasRealPdf ? (
+                <Download className="h-3.5 w-3.5 text-stone-700" />
+              ) : (
+                <Printer className="h-3.5 w-3.5 text-stone-700" />
+              )}
+              <span>Export PDF</span>
             </button>
 
-            {/* Local Cache Popover Toggle */}
-            <div className="relative">
+            {/* Control 5: Overflow Menu (`⋯`) */}
+            <div ref={overflowMenuRef} className="relative">
               <button
                 type="button"
+                aria-label="More preview options"
+                aria-expanded={overflowMenuOpen}
+                aria-haspopup="menu"
                 onClick={() => {
-                  setShowCacheMenu((prev) => !prev);
-                  void refreshCacheStats();
+                  setTemplateMenuOpen(false);
+                  const next = !overflowMenuOpen;
+                  setOverflowMenuOpen(next);
+                  if (next) void refreshCacheStats();
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-600 hover:bg-stone-50"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-stone-300/90 bg-white text-stone-700 hover:bg-stone-50 hover:text-stone-900 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3730A3]/40"
               >
-                <Database className="h-3 w-3 text-stone-500" />
-                <span className="font-code">
-                  {cacheStats ? formatBytes(cacheStats.totalBytes) : 'Cache'}
-                </span>
+                <MoreHorizontal className="h-4 w-4" />
               </button>
 
-              {showCacheMenu && (
-                <div className="absolute right-0 mt-1.5 w-64 rounded-lg border border-stone-200 bg-white p-3 shadow-lg z-30 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-stone-900">Local Compiler Cache</span>
-                    <span className="rounded bg-stone-100 px-1.5 py-0.5 font-code text-[10px] uppercase text-stone-600">
-                      {cacheStats?.backend ?? 'memory'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-stone-600 space-y-0.5">
-                    <div className="flex justify-between">
-                      <span>Cached assets &amp; builds</span>
-                      <span className="font-code font-medium text-stone-900">
-                        {cacheStats?.entries ?? 0}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Local storage used</span>
-                      <span className="font-code font-medium text-stone-900">
-                        {formatBytes(cacheStats?.totalBytes ?? 0)}
-                      </span>
-                    </div>
-                  </div>
+              {overflowMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border border-stone-200 bg-white p-1.5 shadow-xl space-y-1"
+                >
                   <button
                     type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setViewMode((m) => (m === 'source' ? 'preview' : 'source'));
+                      setOverflowMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-stone-800 hover:bg-stone-100"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Code2 className="h-3.5 w-3.5 text-stone-500" />
+                      {viewMode === 'source'
+                        ? 'Back to Document Preview'
+                        : `View Source (${sourceExt})`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!compileResult?.sourceCode}
+                    onClick={() => {
+                      handleDownloadSource();
+                      setOverflowMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5 text-stone-500" />
+                    Download Source ({sourceExt})
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOverflowMenuOpen(false);
+                      void runCompilation();
+                    }}
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-stone-800 hover:bg-stone-100"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 text-stone-500 ${isCompiling ? 'animate-spin' : ''}`} />
+                    Recompile Document
+                  </button>
+
+                  <div className="my-1 border-t border-stone-200" />
+
+                  {/* Quiet Typesetter & Local Cache Summary */}
+                  <div className="px-2.5 py-1.5 space-y-1 text-[11px] text-stone-600">
+                    <div className="flex items-center justify-between">
+                      <span>Typesetter</span>
+                      <span className="font-medium text-stone-800">
+                        {engineDisplayName(compileResult, activeTemplate.engine)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Local preview cache</span>
+                      <span className="font-code tabular-nums text-stone-800">
+                        {cacheStats
+                          ? `${cacheStats.entries} · ${formatBytes(cacheStats.totalBytes)}`
+                          : 'Ready'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="menuitem"
                     disabled={clearingCache}
                     onClick={() => void handleClearCache()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    {clearingCache ? 'Clearing…' : 'Clear Local Cache'}
+                    {clearingCache ? 'Clearing Cache…' : 'Clear Local Cache'}
                   </button>
+
+                  {onOpenCacheSettings && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOverflowMenuOpen(false);
+                        onOpenCacheSettings();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-[#3730A3] hover:bg-indigo-50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Settings2 className="h-3.5 w-3.5" />
+                        Cache Settings
+                      </span>
+                      <span aria-hidden="true">→</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </div>
         </div>
 
-        {/* Collapsible Warnings */}
+        {/* Collapsible Typesetting Notices (only visible when expanded) */}
         {showWarnings && compileResult && compileResult.warnings.length > 0 && (
-          <div className="rounded-md border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 space-y-1">
+          <div
+            role="status"
+            className="border-t border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900 space-y-1"
+          >
             {compileResult.warnings.map((w, i) => (
               <div key={i} className="flex items-start gap-1.5">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-700" />
                 <span>{w}</span>
               </div>
             ))}
@@ -530,95 +667,118 @@ export function LivePreviewPane({
         )}
       </div>
 
-      {/* Main Viewport */}
-      <div className="flex-1 overflow-auto p-5">
+      {/* Main Drafting Stage Viewport */}
+      <div className="flex-1 overflow-auto p-4 sm:p-6">
         {compileResult && !compileResult.ok && (
           <div
             role="alert"
-            className="mx-auto max-w-2xl rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900 space-y-1.5"
+            className="mx-auto mb-4 max-w-2xl rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900 space-y-1.5"
           >
             <div className="flex items-center gap-2 font-semibold">
-              <AlertTriangle className="h-4 w-4 text-rose-600" />
-              Compilation Error
+              <AlertTriangle className="h-4 w-4 text-red-700" />
+              Typesetting Error
             </div>
-            <p className="font-code text-xs whitespace-pre-wrap text-rose-800">
-              {compileResult.error || 'Unable to compile template.'}
+            <p className="font-code text-xs whitespace-pre-wrap text-red-800">
+              {compileResult.error || 'Unable to render this template.'}
             </p>
           </div>
         )}
 
         {viewMode === 'source' ? (
-          <div className="mx-auto max-w-4xl rounded-lg border border-stone-200 bg-white shadow-xs overflow-hidden">
-            <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-3.5 py-2">
-              <span className="font-code text-xs text-stone-600">
-                {fileSlug}
-                {sourceExt} · {activeTemplate.engine.toUpperCase()}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!compileResult?.sourceCode) return;
-                  navigator.clipboard?.writeText(compileResult.sourceCode);
-                  setSourceCopied(true);
-                  setTimeout(() => setSourceCopied(false), 1800);
-                }}
-                className="inline-flex items-center gap-1 rounded border border-stone-200 bg-white px-2 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
-                {sourceCopied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" /> Copy Source
-                  </>
-                )}
-              </button>
+          <div className="mx-auto max-w-4xl rounded-lg border border-stone-200 bg-white overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('preview')}
+                  className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-100"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to PDF
+                </button>
+                <span className="font-code text-xs text-stone-600">
+                  {fileSlug}
+                  {sourceExt}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!compileResult?.sourceCode) return;
+                    void navigator.clipboard?.writeText(compileResult.sourceCode);
+                    setSourceCopied(true);
+                    window.setTimeout(() => setSourceCopied(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                >
+                  {sourceCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-700" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> Copy
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={!compileResult?.sourceCode}
+                  onClick={handleDownloadSource}
+                  className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </button>
+              </div>
             </div>
             <pre className="overflow-x-auto p-4 font-code text-xs leading-relaxed text-stone-800">
-              {compileResult?.sourceCode || '// Waiting for compilation...'}
+              {compileResult?.sourceCode || '// Waiting for document compilation…'}
             </pre>
           </div>
         ) : (
           <div
             className={`flex flex-col items-center gap-6 transition-opacity ${
-              isCompiling ? 'opacity-70' : 'opacity-100'
+              isCompiling ? 'opacity-75' : 'opacity-100'
             }`}
           >
             {pdfRenderError && (
-              <div className="max-w-xl rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+              <div
+                role="alert"
+                className="max-w-xl rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900"
+              >
                 {pdfRenderError}
               </div>
             )}
 
-            {/* Case 1: Native WASM PDF rendered via PDF.js canvases */}
+            {/* Case 1: Compiled PDF rendered via PDF.js canvases */}
             {pdfPages.length > 0 &&
               pdfPages.map((page) => (
-                <div key={page.pageNumber} className="flex flex-col items-center gap-1.5">
-                  <div className="overflow-hidden rounded-xs bg-white shadow-md ring-1 ring-stone-300/70">
+                <div key={page.pageNumber} className="flex flex-col items-center gap-2 w-full">
+                  <div className="overflow-hidden rounded-[2px] bg-white shadow-[0_2px_12px_rgba(28,25,23,0.08)] ring-1 ring-stone-900/5 max-w-full">
                     <PdfCanvasMount page={page} zoom={zoom} />
                   </div>
-                  <span className="font-code text-[11px] text-stone-400">
+                  <span className="font-code text-[11px] tabular-nums text-stone-500">
                     Page {page.pageNumber} of {pdfPages.length}
                   </span>
                 </div>
               ))}
 
-            {/* Case 2: Crisp Multi-Page SVG Preview */}
+            {/* Case 2: Crisp Multi-Page Vector Preview (preserves full CJK glyphs) */}
             {pdfPages.length === 0 &&
               compileResult?.svgPages &&
               compileResult.svgPages.length > 0 &&
               compileResult.svgPages.map((svg, idx) => (
-                <div key={idx} className="flex flex-col items-center gap-1.5 w-full">
+                <div key={idx} className="flex flex-col items-center gap-2 w-full">
                   <div
-                    className="overflow-hidden rounded-xs bg-white shadow-md ring-1 ring-stone-300/70 [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
+                    className="overflow-hidden rounded-[2px] bg-white shadow-[0_2px_12px_rgba(28,25,23,0.08)] ring-1 ring-stone-900/5 [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
                     style={{
-                      width: `${Math.round(580 * zoom)}px`,
+                      width: zoom === 1 ? 'min(100%, 680px)' : `${Math.round(680 * zoom)}px`,
                       maxWidth: zoom <= 1 ? '100%' : 'none',
                     }}
                     dangerouslySetInnerHTML={{ __html: svg }}
                   />
-                  <span className="font-code text-[11px] text-stone-400">
+                  <span className="font-code text-[11px] tabular-nums text-stone-500">
                     Page {idx + 1} of {compileResult.svgPages?.length}
                   </span>
                 </div>
@@ -626,9 +786,9 @@ export function LivePreviewPane({
 
             {/* Initial Loading State */}
             {!compileResult && (
-              <div className="flex flex-col items-center justify-center py-20 text-stone-500 gap-2">
-                <Loader2 className="h-6 w-6 animate-spin text-indigo-600" />
-                <p className="text-xs font-medium">Preparing Live Preview…</p>
+              <div className="flex flex-col items-center justify-center py-20 text-stone-600 gap-2.5">
+                <Loader2 className="h-5 w-5 animate-spin text-[#3730A3]" />
+                <p className="text-xs font-medium">Preparing document preview…</p>
               </div>
             )}
           </div>
